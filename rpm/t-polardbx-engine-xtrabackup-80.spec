@@ -102,6 +102,8 @@ $CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
       -DINSTALL_MANDIR=%{_mandir} \
       -DWITH_BOOST="./extra/boost/boost_1_77_0.tar.bz2" \
       -DINSTALL_PLUGINDIR="lib/plugin" \
+      -DWITH_SSL=openssl               \
+      -DWITH_COMPONENT_KEYRING_KMIP=0        \
       -DFORCE_INSOURCE_BUILD=1 .
 
 %install

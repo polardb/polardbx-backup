@@ -2082,7 +2082,7 @@ IF(WITH_PROTOBUF STREQUAL "bundled" OR WITH_FIDO STREQUAL "bundled")
   ENDIF()
 ENDIF()
 
-ADD_SUBDIRECTORY(extra/libkmip)
+# ADD_SUBDIRECTORY(extra/libkmip)
 
 #
 # Setup maintainer mode options by the end. Platform checks are

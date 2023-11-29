@@ -102,22 +102,23 @@ elif [ x"$build_type" = x"Debug" ]; then
   CXXFLAGS="$COMMON_FLAGS"
 fi
 
-CC=/opt/rh/devtoolset-7/root/usr/bin/gcc
-CXX=/opt/rh/devtoolset-7/root/usr/bin/g++
+CC=gcc
+CXX=g++
 
 export CC CFLAGS CXX CXXFLAGS
 
 rm -rf CMakeCache.txt
 #make clean
 cat extra/boost/boost_1_77_0.tar.bz2.*  > extra/boost/boost_1_77_0.tar.bz2
-cmake3 .                                    \
+cmake .                                    \
     -DCMAKE_BUILD_TYPE="$build_type"       \
     -DCMAKE_INSTALL_PREFIX="$dest_dir"     \
-    -DCMAKE_COMPILE_COMMANDS=1             \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=1      \
     -DBUILD_CONFIG=xtrabackup_release      \
     -DWITH_DEBUG=$debug                    \
     -DFORCE_INSOURCE_BUILD=1               \
+    -DWITH_SSL=system                      \
+    -DWITH_COMPONENT_KEYRING_KMIP=0        \
     -DWITH_BOOST="./extra/boost/boost_1_77_0.tar.bz2" \
     -DMYSQL_SERVER_SUFFIX="$server_suffix"
 
