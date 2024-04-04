@@ -44,6 +44,7 @@ SET(TESTS
   os0thread-create
   srv0conc
   sync0rw
+  ut0bitset
   ut0crc32
   ut0lock_free_hash
   ut0math
