@@ -7,14 +7,14 @@ the terms of the GNU General Public License, version 2.0, as published by the
 Free Software Foundation.
 
 This program is also distributed with certain software (including but not
-lzeusited to OpenSSL) that is licensed under separate terms, as designated in a
+limited to OpenSSL) that is licensed under separate terms, as designated in a
 particular file or component or in included license documentation. The authors
 of MySQL hereby grant you an additional permission to link the program and
 your derivative works with the separately licensed software that they have
 included with MySQL.
 
 This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the zeusplied warranty of MERCHANTABILITY or FITNESS
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License, version 2.0,
 for more details.
 
@@ -299,24 +299,16 @@ bool Snapshot_scn_vision::modification_visible(void *txn_rec) const {
 */
 bool Snapshot_gcn_vision::modification_visible(void *txn_rec) const {
   csr_t rec_csr, vision_csr;
+  bool share_cn;
   txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
 
   /** Promise committed trx and not myself. */
   ut_ad(rec->scn != SCN_NULL && rec->gcn != GCN_NULL);
   ut_ad(!undo_ptr_is_active(rec->undo_ptr));
 
-  switch (m_csr) {
-    case MYSQL_CSR_ASSIGNED:
-      vision_csr = csr_t::CSR_ASSIGNED;
-      break;
-    case MYSQL_CSR_AUTOMATIC:
-      vision_csr = csr_t::CSR_AUTOMATIC;
-      break;
-    default:
-      ut_error;
-  }
-
+  vision_csr = m_csr;
   rec_csr = undo_ptr_get_csr(rec->undo_ptr);
+  share_cn = undo_ptr_get_share_cn(rec->undo_ptr);
 
   if (rec->gcn == m_gcn) {
     if (vision_csr == CSR_ASSIGNED) {
@@ -339,14 +331,56 @@ bool Snapshot_gcn_vision::modification_visible(void *txn_rec) const {
         happen before the local reading opened. */
         return true;
       } else {
-        /** Case 4: If the record is generate by local trx, the the visibility
-        judgment of the local read depends entirely on the local commit
-        number (SCN).*/
-        return rec->scn <= m_current_scn;
+        if (!share_cn) {
+          /** Case 4: If the record is generate by local trx, the the visibility
+          judgment of the local read depends entirely on the local commit
+          number (SCN).*/
+          return rec->scn <= m_current_scn;
+        } else {
+          /** Case 5: If a single-shard read query two branchs of a global
+          transaction, then the two branchs shoud share a commit state. */
+          return modification_visible_by_share_cn(txn_rec);
+        }
       }
     }
   } else {
     return rec->gcn < m_gcn;
+  }
+}
+
+bool Snapshot_gcn_vision::modification_visible_by_share_cn(void *rec) const {
+  txn_rec_t *txn_rec = static_cast<txn_rec_t *>(rec);
+  txn_rec_t ref_txn_rec;
+  bool active;
+
+  /** Must be Single Shard Transaction, and the master branch must be distribute
+  transation. So never: creator_trx_id == txn_rec->trx_id. */
+  ut_a(m_csr == CSR_AUTOMATIC);
+
+  active = txn_rec_share_cn_by_lookup(txn_rec, &ref_txn_rec);
+
+  /**
+    For normal GCN based XA transaction, the external commit number is still
+    not yet knonwn after XA PREPARE. So query must wait until the transaction
+    committing.
+
+    For async commt XA transaction, the external commit number of a master branch
+    should be same as its slave branchs. So no need to wait if the master branch
+    is still active.
+  */
+  if (active) {
+    /** Still active. Assume that the transaction will get a COMMIT_GCN >= my
+    snapshot_gcn. */
+    ut_ad(ref_txn_rec.scn == SCN_NULL);
+    return false;
+  } else {
+    /** Skip infinite recursion */
+    ut_a(!undo_ptr_get_share_cn(ref_txn_rec.undo_ptr));
+
+    /** Master and Slave should share the same external commit number (GCN) */
+    ut_ad(ref_txn_rec.gcn == txn_rec->gcn);
+
+    return modification_visible(&ref_txn_rec);
   }
 }
 

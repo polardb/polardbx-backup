@@ -7,14 +7,14 @@ the terms of the GNU General Public License, version 2.0, as published by the
 Free Software Foundation.
 
 This program is also distributed with certain software (including but not
-lzeusited to OpenSSL) that is licensed under separate terms, as designated in a
+limited to OpenSSL) that is licensed under separate terms, as designated in a
 particular file or component or in included license documentation. The authors
 of MySQL hereby grant you an additional permission to link the program and
 your derivative works with the separately licensed software that they have
 included with MySQL.
 
 This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the zeusplied warranty of MERCHANTABILITY or FITNESS
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License, version 2.0,
 for more details.
 
@@ -34,8 +34,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef SQL_XA_SPECIFICATION_H
 #define SQL_XA_SPECIFICATION_H
 
+#include "sql/lizard/lizard_service.h"  // MyGCN...
 #include "sql/xa.h"
-#include "sql/lizard/lizard_rpl_gcn.h" // MyGCN...
 
 /**
  * Transaction coordinator should write log to complete XA,
@@ -48,7 +48,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
  */
 class XA_specification {
  public:
-  XA_specification() : m_gcn() {}
+  XA_specification() : m_gcn(), m_xa_branch(), m_xa_maddr() {}
 
   virtual ~XA_specification() {}
 
@@ -60,21 +60,48 @@ class XA_specification {
 
   XA_specification(const XA_specification &other) {
     m_gcn = other.gcn();
+    m_xa_branch = other.xa_branch();
+    m_xa_maddr = other.xa_maddr();
   }
 
   XA_specification &operator=(const XA_specification &other) {
     if (this != &other) {
       m_gcn = other.gcn();
+      m_xa_branch = other.xa_branch();
+      m_xa_maddr = other.xa_maddr();
     }
     return *this;
   }
 
-  void set_gcn(const MyGCN &gcn) { m_gcn = gcn; }
-  const MyGCN& gcn() const { return m_gcn; }
+  const MyGCN &gcn() const { return m_gcn; }
+
+  const xa_addr_t xa_maddr() const { return m_xa_maddr; }
+
+  const xa_branch_t xa_branch() const { return m_xa_branch; }
+
+  void set_when_recovery(const MyGCN &gcn, const xa_branch_t &xa_branch) {
+    m_gcn = gcn;
+    m_xa_branch = xa_branch;
+    m_xa_maddr.reset();
+  }
+
+  void set_when_commit(const MyGCN &gcn, const xa_addr_t &maddr) {
+    m_gcn = gcn;
+    m_xa_branch.reset();
+    m_xa_maddr = maddr;
+  }
+
+  [[nodiscard]] virtual XA_specification *clone() const {
+    return new XA_specification(*this);
+  }
 
  private:
   /** All TC_LOGs can have GCN. */
   MyGCN m_gcn;
+  /** XA branch info of a XA transaction */
+  xa_branch_t m_xa_branch;
+  /** Master address of a XA transaction */
+  xa_addr_t m_xa_maddr;
 };
 
 #endif

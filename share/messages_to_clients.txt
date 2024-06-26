@@ -10111,6 +10111,21 @@ ER_IMPLICIT_SAVEPOINT_FAILED
 ER_TABLE_CFG_MISSING
   eng "Config file is missing for importing table %s"
 
+ER_XA_PROC_AC_TOO_MANY_PARTICIPANTS
+  eng "Too many participants. At most 65536 participants, but %lu participants, %lu local participants."
+
+ER_XA_PROC_AC_INVALID_GCN
+  eng "Invalid GCN (%lu) for async commit."
+
+ER_XA_PROC_MISMATCH_SERVER_UUID
+  eng "The parameter server_uuid (%-.256s) of ac_commit does not match the server_uuid (%-.256s) of this instance."
+
+ER_XA_PROC_INVALID_MASTER_INFO
+  eng "Invalid master parms when calling ac_commit. server_uuid: %-.256s, tid: %lu, slot_ptr: %lu."
+
+ER_XA_PROC_INVALID_XA_BRANCH_PARAM
+  eng "Invalid xa branch parms. global branch: %d, local branch: %d."
+
 #
 #  End of RDS error message.
 #

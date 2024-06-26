@@ -45,7 +45,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ut0dbg.h"
 
 #include "sql/binlog/binlog_xa_specification.h"
-#include "sql/lizard/lizard_rpl_gcn.h"
+#include "sql/lizard/lizard_service.h"
 
 #include <atomic>
 #include <queue>
@@ -105,17 +105,55 @@ struct SYS_VAR;
 #define TXN_UNDO_PREV_GCN (TXN_UNDO_PREV_UTC + 8)
 /* Undo log state */
 #define TXN_UNDO_LOG_STATE (TXN_UNDO_PREV_GCN + 8)
+/*--------------------------------------------------------*/
+/* Transaction Slot extention storage format (XES)
+ *
+ * Name               Bytes
+ * -------------      -----
+ * Storage Format     1 (Bits: [TAG | AC_PMMT | AC_CMMT.....])
+ * Tag                2 (Bits: [ROLLBACK | CSR_ASSIGNED.....])
+ * AC                 ...
+ *   PROPOSAL_GCN     8
+ *   BRANCH           2
+ *   LOCAL BRANCH     2
+ *   MASTER TRX ID    8
+ * UNUSED             12
+ * */
+/*--------------------------------------------------------*/
 /* Flag how to use reserved space */
 #define TXN_UNDO_LOG_EXT_STORAGE (TXN_UNDO_LOG_STATE + 2)
-/* New flags. */
-#define TXN_UNDO_LOG_TAGS_1 (TXN_UNDO_LOG_EXT_STORAGE + 1)
+
+/*--------------------------------------------------------*/
+// TXN Extention Storage (Tags)
+/*--------------------------------------------------------*/
+/*--------------------------------------------------------*/
+/* New tags. */
+#define TXN_UNDO_LOG_XES_TAGS (TXN_UNDO_LOG_EXT_STORAGE + 1)
+/*--------------------------------------------------------*/
+
+/*--------------------------------------------------------*/
+// TXN Extention Storage (Async Commit)
+/*--------------------------------------------------------*/
+/* Proposal GCN. */
+#define TXN_UNDO_LOG_XES_AC_PROPOSAL_GCN (TXN_UNDO_LOG_XES_TAGS + 2)
+/* The count of a global transaction branchs */
+#define TXN_UNDO_LOG_XES_AC_N_GLOBALS (TXN_UNDO_LOG_XES_AC_PROPOSAL_GCN + 8)
+/* The count of a global transaction branchs in a node. */
+#define TXN_UNDO_LOG_XES_AC_N_LOCALS (TXN_UNDO_LOG_XES_AC_N_GLOBALS + 2)
+/* Master branch trx_id.*/
+#define TXN_UNDO_LOG_XES_AC_MASTER_TID (TXN_UNDO_LOG_XES_AC_N_LOCALS + 2)
+/** Master branch UBA. Reused TRX_UNDO_SLOT, and it can only be represented when
+master_trx_id is not empty.*/
+#define TXN_UNDO_LOG_XES_AC_MASTER_SLOT_PTR TRX_UNDO_SLOT
+/*--------------------------------------------------------*/
+
 /* Unused space */
-#define TXN_UNDO_LOG_EXT_RESERVED (TXN_UNDO_LOG_TAGS_1 + 2)
+#define TXN_UNDO_LOG_XES_RESERVED (TXN_UNDO_LOG_XES_AC_MASTER_TID + 8)
 /* Unused space size */
-#define TXN_UNDO_LOG_EXT_RESERVED_LEN 32
+#define TXN_UNDO_LOG_XES_RESERVED_LEN 12
 /* txn undo log header size */
 #define TXN_UNDO_LOG_EXT_HDR_SIZE \
-  (TXN_UNDO_LOG_EXT_RESERVED + TXN_UNDO_LOG_EXT_RESERVED_LEN)
+  (TXN_UNDO_LOG_XES_RESERVED + TXN_UNDO_LOG_XES_RESERVED_LEN)
 /*-------------------------------------------------------------*/
 static_assert(TXN_UNDO_LOG_EXT_HDR_SIZE == TRX_UNDO_LOG_GTID_HDR_SIZE,
               "txn and trx undo log header size must be equal!");
@@ -138,18 +176,33 @@ static_assert(TXN_UNDO_LOG_EXT_HDR_SIZE == 275,
  *        TXN_UNDO_LOG_EXT_STORAGE           *
  *****************************************/
 /** Empty TXN_UNDO_LOG_EXT_STORAGE */
-#define TXN_EXT_STORAGE_NONE 0x00
-/** bit_0: TXN have TXN_UNDO_LOG_TAGS_1. */
-#define TXN_EXT_FLAG_HAVE_TAGS_1 0x01
+#define XES_ALLOCATED_NONE 0x00
+
+/** bit_0: TXN have TXN_UNDO_LOG_XES_TAGS. */
+#define XES_ALLOCATED_TAGS 0x01
+/** bit_1: Prepare info of async commit transaction. */
+#define XES_ALLOCATED_AC_PREPARE 0x02
+/** bit_2: Commit info of async commit transaction. */
+#define XES_ALLOCATED_AC_COMMIT 0x04
+
 /** Initial value of TXN_UNDO_LOG_EXT_STORAGE. */
-#define TXN_EXT_STORAGE_V1 TXN_EXT_FLAG_HAVE_TAGS_1
+#define XES_ALLOCATED_V1 XES_ALLOCATED_TAGS
 
 /******************************************
-*           TXN_UNDO_LOG_TAGS_1       *
-******************************************/
+ *           TXN_UNDO_LOG_XES_TAGS       *
+ ******************************************/
 /** bit_0: Finish state of the transaction (true: ROLLBACK,
 false: other state). */
-#define TXN_NEW_TAGS_1_ROLLBACK 0x01
+#define XES_TAGS_ROLLBACK 0x01
+/**
+  bit_1: true if it's a ASSIGNED GCN, false it's a AUTOMATIC GCN. This bit is
+  only meaningful when doing async commit, and the state is prepare.
+
+  NOTE:
+  1. The commit gcn CSR is in the utc field of cmmt mark.
+  2. However, the proposal gcn CSR is in the txn_tags_1.
+*/
+#define XES_TAGS_AC_ASSIGNED 0x02
 
 namespace lizard {
 
@@ -169,9 +222,6 @@ extern ulong txn_retention_time;
   ((TXN_UNDO_PAGE_REUSE_LIMIT * 100) / UNIV_PAGE_SIZE)
 
 /**------------------------------------------------------------------------*/
-/** NULL value of slot ptr  */
-constexpr undo_ptr_t UNDO_PTR_NULL = std::numeric_limits<undo_ptr_t>::min();
-
 /** SLOT OFFSET:: Temporary table record */
 constexpr ulint SLOT_OFFSET_TEMP_TAB_REC = (ulint)0xFFFF;
 
@@ -353,6 +403,9 @@ bool trx_undo_page_validate(const page_t *page);
 /** Confirm the consistent of scn, undo type, undo state. */
 bool undo_commit_mark_validate(const trx_undo_t *undo);
 
+/** Confirm the consistent of proposal mark. */
+bool undo_proposal_mark_validate(const trx_undo_t *undo);
+
 bool trx_undo_hdr_slot_validate(const trx_ulogf_t *log_hdr, mtr_t *mtr);
 
 /** Check if an update undo log has been marked as purged.
@@ -457,12 +510,12 @@ extern void trx_undo_hdr_add_space_for_txn(page_t *undo_page,
   @param[in]      log_hdr           undo log hdr
   @param[in]      prev_image        prev scn/utc if the undo log header is
   reused
-  @param[in]      txn_ext_storage   txn extension storage flag
+  @param[in]      xes_storage   txn extension storage flag
   @param[in]      mtr               mini transaction
 */
 void trx_undo_hdr_txn_ext_init(page_t *undo_page, trx_ulogf_t *log_hdr,
                                const commit_mark_t &prev_image,
-                               uint8 txn_ext_storage, mtr_t *mtr);
+                               uint8 xes_storage, mtr_t *mtr);
 
 /**
   Add space for txn extension and initialize the fields.
@@ -470,13 +523,13 @@ void trx_undo_hdr_txn_ext_init(page_t *undo_page, trx_ulogf_t *log_hdr,
   @param[in]      undo_page         undo log header page
   @param[in]      mtr               mini transaction
   @param[in]      offset            txn header byte offset on page
-  @param[in]      txn_ext_storage   txn extension storage flag
+  @param[in]      xes_storage   txn extension storage flag
   @param[out]     slot_addr         slot address of created txn
   @param[out]     prev_image        prev scn/utc
 */
 void trx_undo_header_add_space_for_txn(trx_rseg_t *rseg, page_t *undo_page,
                                        mtr_t *mtr, ulint offset,
-                                       uint8 txn_ext_storage,
+                                       uint8 xes_storage,
                                        slot_addr_t *slot_addr,
                                        commit_mark_t *prev_image);
 /**
@@ -601,11 +654,14 @@ void undo_encode_slot_addr(const slot_addr_t &slot_addr, slot_ptr_t *slot_ptr);
   Whether the txn rollback segment has been assigned
   @param[in]      trx
 */
-bool trx_is_txn_rseg_assigned(trx_t *trx);
+bool trx_is_txn_rseg_assigned(const trx_t *trx);
 /**
   Whether the txn undo log has modified.
 */
 bool trx_is_txn_rseg_updated(const trx_t *trx);
+
+/** Get txn undo if allocated. */
+trx_undo_t *txn_undo_get(const trx_t *trx);
 /**
   Always assign transaction rollback segment for trx
   @param[in]      trx
@@ -634,10 +690,11 @@ bool txn_check_xid_rseg_mapping(const XID *xid, const trx_rseg_t *expect_rseg);
  *
  * @param[in]	trx
  * @param[out]	Slot address
+ * @param[out]	trx id
  *
  * @retval	innodb error code.
  **/
-dberr_t trx_assign_txn_undo(trx_t *trx, slot_ptr_t *slot_ptr);
+dberr_t trx_assign_txn_undo(trx_t *trx, slot_ptr_t *slot_ptr, trx_id_t *trx_id);
 
 /*-----------------------------------------------------------------------------*/
 /**
@@ -847,6 +904,19 @@ inline bool txn_lookup_rollptr_is_valid(const txn_lookup_t *txn_lookup,
     return (txn_lookup->real_state < txn_state_t::TXN_STATE_PURGED);
   }
 }
+  /**
+    Lookup the referenced transaction state.
+    1) Lookup the TXN of **txn_rec**, so get the master_uba, master_trx_id
+    2) Search the real trx state of the master transaction.
+
+    @param[in/out]  txn record
+    @param[out]     referenced (master) transaction txn record.
+
+    @retval true    active
+            false   committed
+  */
+extern bool txn_rec_share_cn_by_lookup(txn_rec_t *txn_rec,
+                                       txn_rec_t *ref_txn_rec);
 
 /** Collect rsegs into the purge heap for the first time */
 bool trx_collect_rsegs_for_purge(TxnUndoRsegs *elem,
@@ -1050,12 +1120,25 @@ class XA_specification_strategy {
    * @retval  true
    * @retval  false
    */
-  bool has_gcn() const;
+  bool has_commit_gcn() const;
 
   /**
-   * Overwrite commit gcn in trx when commit detached XA
+   * Overwrite commit info in trx when commit detached XA
    */
-  void overwrite_gcn(trx_t *trx) const;
+  void overwrite_xa_when_commit(trx_t *trx) const;
+
+  /**
+   * Judge if has proposal gcn when set prepare in TC for detached XA
+   *
+   * @retval  true if has
+   * @retval  false
+   */
+  bool has_proposal_gcn() const;
+
+  /**
+   * Overwrite prepafe info in trx when prepare in TC for detached XA
+   */
+  void overwrite_xa_when_prepare(trx_t *trx) const;
 
  private:
   const trx_t *m_trx;
@@ -1215,6 +1298,16 @@ extern bool txn_retention_satisfied(utc_t utc);
 /**********************************************************************************/
 //	Purge/Erase Status
 /**********************************************************************************/
+/**
+ * prepare_in_tc is treated as first phase commit within 2PC, so we should
+ * mark our transaction system like trx_commit_mark, but only proposal xa
+ * transaction will really do something.
+ * */
+extern proposal_mark_t trx_prepare_mark(trx_t *trx, trx_undo_t *undo,
+                                        trx_ulogf_t *log_hdr, mtr_t *mtr);
+
+extern xes_tags_t undo_decode_xes_tags(ulint tags);
+
 }  // namespace lizard
 
 /** Delcare the functions which were defined in other cc files.*/
@@ -1268,29 +1361,29 @@ void trx_undo_header_add_space_for_xid(page_t *undo_page, trx_ulogf_t *log_hdr,
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
 
 /* Assert the txn_desc is initial */
-#define assert_txn_desc_initial(trx)                          \
-  do {                                                        \
-    ut_a((trx)->txn_desc.undo_ptr == lizard::UNDO_PTR_NULL && \
-         lizard::commit_mark_state((trx)->txn_desc.cmmt) ==   \
-             SCN_STATE_INITIAL);                              \
+#define assert_txn_desc_initial(trx)                        \
+  do {                                                      \
+    ut_a((trx)->txn_desc.undo_ptr == UNDO_PTR_NULL &&       \
+         lizard::commit_mark_state((trx)->txn_desc.cmmt) == \
+             SCN_STATE_INITIAL);                            \
   } while (0)
 
 /* Assert the txn_desc is allocated */
-#define assert_txn_desc_allocated(trx)                        \
-  do {                                                        \
-    ut_a((trx)->txn_desc.undo_ptr != lizard::UNDO_PTR_NULL && \
-         lizard::commit_mark_state((trx)->txn_desc.cmmt) ==   \
-             SCN_STATE_INITIAL);                              \
+#define assert_txn_desc_allocated(trx)                      \
+  do {                                                      \
+    ut_a((trx)->txn_desc.undo_ptr != UNDO_PTR_NULL &&       \
+         lizard::commit_mark_state((trx)->txn_desc.cmmt) == \
+             SCN_STATE_INITIAL);                            \
   } while (0)
 
-#define assert_undo_ptr_initial(undo_ptr)         \
-  do {                                            \
-    ut_a((*(undo_ptr)) == lizard::UNDO_PTR_NULL); \
+#define assert_undo_ptr_initial(undo_ptr) \
+  do {                                    \
+    ut_a((*(undo_ptr)) == UNDO_PTR_NULL); \
   } while (0)
 
 #define assert_undo_ptr_allocated(undo_ptr)    \
   do {                                         \
-    ut_a((undo_ptr) != lizard::UNDO_PTR_NULL); \
+    ut_a((undo_ptr) != UNDO_PTR_NULL); \
   } while (0)
 
 #define assert_trx_undo_ptr_initial(trx) \
@@ -1326,6 +1419,11 @@ void trx_undo_header_add_space_for_xid(page_t *undo_page, trx_ulogf_t *log_hdr,
     ut_a(lizard::undo_commit_mark_validate(undo)); \
   } while (0)
 
+#define undo_proposal_mark_validation(undo)          \
+  do {                                               \
+    ut_a(lizard::undo_proposal_mark_validate(undo)); \
+  } while (0)
+
 #define assert_trx_in_recovery(trx)                                            \
   do {                                                                         \
     if ((trx)->rsegs.m_txn.rseg != NULL && (trx)->rsegs.m_redo.rseg == NULL) { \
@@ -1350,6 +1448,7 @@ void trx_undo_header_add_space_for_xid(page_t *undo_page, trx_ulogf_t *log_hdr,
 #define trx_undo_hdr_txn_validation(undo_page, undo_hdr, mtr)
 #define undo_addr_validation(undo_addr, index)
 #define undo_commit_mark_validation(undo)
+#define undo_proposal_mark_validation(undo)
 #define assert_trx_in_recovery(trx)
 #define txn_undo_free_list_validation(rseg_hdr, undo_page, mtr)
 #define trx_undo_hdr_slot_validation(undo_hdr, mtr)

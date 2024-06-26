@@ -7,14 +7,14 @@ the terms of the GNU General Public License, version 2.0, as published by the
 Free Software Foundation.
 
 This program is also distributed with certain software (including but not
-lzeusited to OpenSSL) that is licensed under separate terms, as designated in a
+limited to OpenSSL) that is licensed under separate terms, as designated in a
 particular file or component or in included license documentation. The authors
 of MySQL hereby grant you an additional permission to link the program and
 your derivative works with the separately licensed software that they have
 included with MySQL.
 
 This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the zeusplied warranty of MERCHANTABILITY or FITNESS
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License, version 2.0,
 for more details.
 
@@ -41,6 +41,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 
 #include "mtr0types.h"
+
+#include "sql/lizard/lizard_service.h"
 
 /** The number gap of persist scn number into system tablespace */
 #define GCS_SCN_NUMBER_MAGIN 8192 
@@ -73,16 +75,6 @@ byte *mlog_write_initial_gcn_log_record(mlog_id_t type, byte *log_ptr,
  */
 byte *mlog_parse_initial_gcn_log_record(const byte *ptr, const byte *end_ptr,
                                         mlog_id_t *type, gcn_t *gcn);
-
-/**------------------------------------------------------------------------*/
-/** Predefined SCN */
-/**------------------------------------------------------------------------*/
-
-/** Invalid scn number was defined as the max value of ulint */
-constexpr scn_t SCN_NULL = std::numeric_limits<scn_t>::max();
-
-/** The max of scn number, crash direct if more than SCN_MAX */
-constexpr scn_t SCN_MAX = std::numeric_limits<scn_t>::max() - 1;
 
 /**------------------------------------------------------------------------*/
 /** Format in UTC */
@@ -123,110 +115,9 @@ inline std::pair<utc_t, csr_t> decode_utc(const utc_t utc) {
   csr_t csr = static_cast<csr_t>(UTC_GET_CSR(utc));
   return std::make_pair(us, csr);
 }
-/**------------------------------------------------------------------------*/
-
-/** For troubleshooting and readability, we use mutiple SCN FAKE in different
-scenarios */
-/**------------------------------------------------------------------------*/
-
-/** Initialized prev scn number in txn header. See the case:
-1. If txn undos are unexpectedly removed
-2. the mysql run with cleanout_safe_mode again
-some prev UBAs might point at such a txn header: in uncommitted status
-but if not really the prev UBAs try to find. And lookup by these UBAs
-might get a initialized prev scn/utc. We should set them small enough for
-visibility. */
-
-/** SCN special for undo corrupted */
-constexpr scn_t SCN_UNDO_CORRUPTED = 1;
-
-/** SCN special for undo lost */
-constexpr scn_t SCN_UNDO_LOST = 2;
-
-/** SCN special for temporary table record */
-constexpr scn_t SCN_TEMP_TAB_REC = 3;
-
-/** SCN special for index */
-constexpr scn_t SCN_DICT_REC = 4;
-
-/** SCN special for index upgraded from old version. */
-constexpr scn_t SCN_INDEX_UPGRADE = 5;
-
-/** MAX reserved scn NUMBER  */
-constexpr scn_t SCN_RESERVERD_MAX = 1024;
-
-/** The scn number for innodb dynamic metadata */
-constexpr scn_t SCN_DYNAMIC_METADATA = SCN_MAX;
-
-/** The scn number for innodb log ddl */
-constexpr scn_t SCN_LOG_DDL = SCN_MAX;
-/**------------------------------------------------------------------------*/
-/** Predefined UTC */
-/**------------------------------------------------------------------------*/
-
-/** Invalid time 1970-01-01 00:00:00 +0000 (UTC) */
-constexpr utc_t US_NULL = std::numeric_limits<utc_t>::min();
-
-/** utc for undo corrupted:  {2020/1/1 00:00:01} */
-constexpr utc_t US_UNDO_CORRUPTED = 1577808000 * 1000000ULL + 1;
-
-/** Initialized utc in txn header */
-constexpr utc_t US_UNDO_LOST = 1577808000 * 1000000ULL + 2;
-
-/** Temporary table utc {2020/1/1 00:00:00} */
-constexpr utc_t US_TEMP_TAB_REC = 1577808000 * 1000000ULL + 3;
-
-/** The max local time is less than 2038 year */
-constexpr utc_t US_MAX = std::numeric_limits<std::int32_t>::max() * 1000000ULL;
-
-/** The utc for innodb dynamic metadata */
-constexpr utc_t US_DYNAMIC_METADATA = US_MAX;
-
-/** The utc for innodb log ddl */
-constexpr utc_t US_LOG_DDL = US_MAX;
-
-/** The utc for dd index for dd table. */
-constexpr utc_t US_DICT_REC = US_MAX;
-
-/** The utc for dd index for dd table upgrade. */
-constexpr utc_t US_INDEX_UPGRADE = US_MAX;
 
 /** UTC null value include <US, CSR>*/
 #define UTC_NULL encode_utc(US_NULL, CSR_AUTOMATIC)
-
-/**------------------------------------------------------------------------*/
-/** Predefined GCN */
-/**------------------------------------------------------------------------*/
-
-/** Invalid gcn number was defined as the max value of ulint */
-constexpr gcn_t GCN_NULL = std::numeric_limits<gcn_t>::max();
-
-/** The max of gcn number, crash direct if more than GCN_MAX */
-constexpr gcn_t GCN_MAX = std::numeric_limits<gcn_t>::max() - 1;
-
-/** Initialized prev gcn in txn header */
-constexpr gcn_t GCN_UNDO_CORRUPTED = 1;
-
-/** GCN special for undo lost */
-constexpr gcn_t GCN_UNDO_LOST = 2;
-
-/** GCN special for temporary table record */
-constexpr gcn_t GCN_TEMP_TAB_REC = 3;
-
-/** GCN special for index */
-constexpr gcn_t GCN_DICT_REC = 4;
-
-/** SCN special for index upgraded from old version. */
-constexpr scn_t GCN_INDEX_UPGRADE = 5;
-
-/** The initial global commit number value after initialize db */
-constexpr gcn_t GCN_INITIAL = 1024;
-
-/** The gcn for innodb dynamic metadata */
-constexpr gcn_t GCN_DYNAMIC_METADATA = GCN_MAX;
-
-/** The gcn for innodb log ddl */
-constexpr gcn_t GCN_LOG_DDL = GCN_MAX;
 
 /** GCS Metadata which is used to persist */
 class PersistentGcsData {
@@ -342,20 +233,20 @@ class GCN {
     Prepare a gcn number according to source type when
     commit.
 
-    1) GSR_NULL
-      -- Use current gcn as commit gcn.
-    2) GSR_INNER
+    1) CSR_AUTOMATIC
       -- Generate from current gcn early, use it directly.
-    3) GSR_OURTER
+      -- Use current gcn as commit gcn.
+    2) CSR_ASSIGNED
       -- Come from 3-party component, use it directly,
          increase current gcn if bigger.
 
     @param[in]	gcn
+    @param[in]	csr
     @param[in]	mini transaction
 
     @retval	gcn
   */
-  std::pair<gcn_t, csr_t> new_gcn(const gcn_t gcn, const csr_t csr, mtr_t *mtr);
+  gcn_tuple_t new_gcn(const gcn_t gcn, const csr_t csr, mtr_t *mtr);
 
   gcn_t load_gcn() const { return m_gcn.load(); }
 
@@ -414,60 +305,15 @@ class GcnPersister : public Persister {
 */
 enum scn_state_t commit_mark_state(const commit_mark_t &cmmt);
 
+/**
+  Check the proposal gcn state
+
+  @param[in]    pmmt      proposal mark
+  @return       state     PROPOSAL_STATE_NULL, PROPOSAL_STATE_ALLOCATED or
+                          PROPOSAL_STATE_INVALID
+*/
+enum proposal_state_t proposal_mark_state(const proposal_mark_t &pmmt);
 }  // namespace lizard
-
-/** Commit scn initial value */
-#define CMMT_NULL \
-  { lizard::SCN_NULL, lizard::US_NULL, lizard::GCN_NULL, CSR_AUTOMATIC }
-
-#define CMMT_LOST                                                       \
-  {                                                                     \
-    lizard::SCN_UNDO_LOST, lizard::US_UNDO_LOST, lizard::GCN_UNDO_LOST, \
-        CSR_AUTOMATIC                                                    \
-  }
-
-inline bool commit_mark_is_lost(const commit_mark_t &cmmt) {
-  if (cmmt.scn == lizard::SCN_UNDO_LOST && cmmt.us == lizard::US_UNDO_LOST &&
-      cmmt.gcn == lizard::GCN_UNDO_LOST) {
-    return true;
-  }
-  return false;
-}
-
-inline bool commit_mark_is_uninitial(commit_mark_t &cmmt) {
-  if (cmmt.scn == 0 && cmmt.us == 0 && cmmt.gcn == 0) {
-    return true;
-  }
-  return false;
-}
-
-inline bool commit_mark_is_zero(commit_mark_t &cmmt) {
-  if (cmmt.scn == 0 && cmmt.us == 0 && cmmt.gcn == 0) {
-    return true;
-  }
-  return false;
-}
-
-inline bool commit_mark_is_null(const commit_mark_t &cmmt) {
-  if (cmmt.scn == lizard::SCN_NULL && cmmt.us == lizard::US_NULL &&
-      cmmt.gcn == lizard::GCN_NULL) {
-    return true;
-  }
-  return false;
-}
-
-/*****************************************
- *            commit_order_t             *
- *****************************************/
-inline commit_order_t &commit_order_t::operator=(const commit_mark_t &cmmt) {
-  ut_a(!commit_mark_is_null(cmmt));
-
-  scn = cmmt.scn;
-  us = cmmt.us;
-  gcn = cmmt.gcn;
-
-  return *this;
-}
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
 

@@ -192,6 +192,8 @@
 #include "sql/recycle_bin/recycle_parse.h"
 #include "sql/outline/outline_digest.h"
 #include "sql/outline/outline_interface.h"
+#include "sql/lizard/lizard_hb_freezer.h"
+#include "sql/lizard_sql_class.h"
 
 namespace resourcegroups {
 class Resource_group;
@@ -3190,6 +3192,8 @@ int mysql_execute_command(THD *thd, bool first_level) {
           Returning success without producing any errors in this case.
         */
         binlog_gtid_end_transaction(thd);
+        /* Lizard: DROP TRIGGER IF EXISTS might forget to reset it. */
+        thd->reset_gcn_variables();
         return 0;
       }
 
@@ -3324,6 +3328,8 @@ int mysql_execute_command(THD *thd, bool first_level) {
     the slave in case the outside transaction rolls back.
   */
   if (stmt_causes_implicit_commit(thd, CF_IMPLICIT_COMMIT_BEGIN)) {
+    /** Implicit Commit might reset all lizard THD vars. Backup and restore it. */
+    lizard::GCN_context_backup gcn_ctx_backup(thd);
     /*
       Note that this should never happen inside of stored functions
       or triggers as all such statements prohibited there.
@@ -3469,7 +3475,7 @@ int mysql_execute_command(THD *thd, bool first_level) {
 
   lizard::simulate_snapshot_clause(thd, all_tables);
 
-  if (lizard::xa::cn_heartbeat_timeout_freeze_updating(lex)) {
+  if (lizard::cn_heartbeat_timeout_freeze_updating(lex)) {
     goto error;
   }
 
