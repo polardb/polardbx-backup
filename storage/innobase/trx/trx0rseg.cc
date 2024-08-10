@@ -45,13 +45,13 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0purge.h"
 #include "trx0undo.h"
 
-#include "lizard0txn.h"
-#include "lizard0undo.h"
+#include "lizard0cleanout0safe.h"
+#include "lizard0erase.h"
 #include "lizard0gcs.h"
 #include "lizard0mon.h"
-#include "lizard0cleanout.h"
+#include "lizard0txn.h"
+#include "lizard0undo.h"
 #include "lizard0undo0types.h"
-#include "lizard0erase.h"
 
 static std::atomic<uint32_t> active_rseg_init_threads{1};
 

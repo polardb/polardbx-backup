@@ -34,6 +34,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #define lizard0cleanout_h
 
 #include "buf0types.h"
+#include "fil0fil.h"
+#include "lizard0mon.h"
 #include "page0types.h"
 #include "rem0types.h"
 #include "trx0types.h"
@@ -49,261 +51,39 @@ struct page_zip_des_t;
 struct txn_rec_t;
 struct btr_pcur_t;
 
-#ifdef UNIV_PFS_MUTEX
-/* lizard undo hdr hash mutex PFS key */
-extern mysql_pfs_key_t undo_hdr_hash_mutex_key;
-#endif
-
-/** Undo log header page as key */
-using Undo_hdr_key = std::pair<space_id_t, page_no_t>;
-
-struct Undo_hdr {
-  space_id_t space_id;
-  page_no_t page_no;
-};
-
-namespace std {
-template <>
-struct hash<Undo_hdr_key> {
- public:
-  typedef Undo_hdr_key argument_type;
-  typedef size_t result_type;
-  size_t operator()(const Undo_hdr_key &p) const;
-};
-}  // namespace std
-
-/** Compare function */
-class Undo_hdr_equal {
- public:
-  bool operator()(const Undo_hdr_key &lhs, const Undo_hdr_key &rhs) const;
-};
-
-/** Hash table of undo log header pages */
-typedef std::unordered_map<Undo_hdr_key, bool, std::hash<Undo_hdr_key>,
-                           Undo_hdr_equal,
-                           ut::allocator<std::pair<const Undo_hdr_key, bool>>>
-    Undo_hdr_hash;
-
-/*----------------------------------------------------------------*/
 namespace lizard {
-
-extern bool opt_cleanout_write_redo;
-
-/** Whether do the safe cleanout */
-extern bool opt_cleanout_safe_mode;
-
-/**
-  Put txn undo into hash table.
-
-  @param[in]      undo      txn undo memory structure.
-*/
-void txn_undo_hash_insert(trx_undo_t *undo);
-
-/**
-  Put all the undo log segment into hash table include active undo,
-  cached undo, history list, free list.
-
-  @param[in]      space_id      rollback segment space
-  @param[in]      rseg_hdr      rollback segment header page
-  @param[in]      rseg          rollback segment memory object
-  @param[in]      mtr           mtr that hold the rseg hdr page
-*/
-void trx_rseg_init_undo_hdr_hash(space_id_t space_id, trx_rsegf_t *rseg_hdr,
-                                 trx_rseg_t *rseg, mtr_t *mtr);
-
-/** Undo log segments */
-class Undo_logs {
- public:
-  Undo_logs();
-  virtual ~Undo_logs();
-
-  bool insert(Undo_hdr hdr);
-  bool exist(Undo_hdr hdr);
-
- private:
-  ib_mutex_t m_mutex;
-  Undo_hdr_hash m_hash;
-};
-
-#define TXN_UNDO_HASH_PARTITIONS 64
-
-/** Global txn undo logs container */
-extern Partition<Undo_logs, Undo_hdr, TXN_UNDO_HASH_PARTITIONS> *txn_undo_logs;
-
-void txn_undo_hash_init();
-
-void txn_undo_hash_close();
-
-/**
-  Write redo log when updating scn and uba fileds in physical records.
-  @param[in]      rec        physical record
-  @param[in]      index      dict that interprets the row record
-  @param[in]      txn_rec    txn info from the record
-  @param[in]      mtr        mtr
-*/
-void btr_cur_upd_lizard_fields_clust_rec_log(const rec_t *rec,
-                                             const dict_index_t *index,
-                                             const txn_rec_t* txn_rec,
-                                             mtr_t *mtr);
-
-/**
-  Parse the txn info from redo log record, and apply it if necessary.
-  @param[in]      ptr        buffer
-  @param[in]      end        buffer end
-  @param[in]      page       page (NULL if it's just get the length)
-  @param[in]      page_zip   compressed page, or NULL
-  @param[in]      index      index corresponding to page
-
-  @return         return the end of log record or NULL
-*/
-byte *btr_cur_parse_lizard_fields_upd_clust_rec(byte *ptr, byte *end_ptr,
-                                                page_t *page,
-                                                page_zip_des_t *page_zip,
-                                                const dict_index_t *index);
 
 /*----------------------------------------------------------------*/
 /* Lizard cleanout structure and function. */
 /*----------------------------------------------------------------*/
+/** Whether to write redo log when cleanout */
+extern bool opt_cleanout_write_redo;
 
 /** Whether disable the delayed cleanout when read */
 extern bool opt_cleanout_disable;
 
-/** Commit cleanout profiles */
-#define COMMIT_CLEANOUT_MAX_NUM (ulint(-1))
-#define COMMIT_CLEANOUT_DEFAULT_ROWS 3
-extern ulint commit_cleanout_max_rows;
+/** Whether disable the gpp cleanout when read */
+extern bool opt_gpp_cleanout_disable;
 
-/** Lizard max scan record count once cleanout one page.*/
-extern ulint cleanout_max_scans_on_page;
-/** Lizard max clean record count once cleanout one page.*/
-extern ulint cleanout_max_cleans_on_page;
-
-enum cleanout_mode_enum { CLEANOUT_BY_CURSOR, CLEANOUT_BY_PAGE };
-
-extern ulong cleanout_mode;
-
-class Page {
- public:
-  Page() : m_page_id(0, 0), m_index(nullptr) {}
-
-  Page(const page_id_t &page_id, const dict_index_t *index);
-
-  Page(const Page &);
-
-  Page(const Page &&) = delete;
-
-  Page &operator=(const Page &page);
-
-  bool operator==(const Page &page) {
-    if (m_index != nullptr && page.m_index != nullptr &&
-        m_index == page.m_index && m_page_id == page.m_page_id)
-      return true;
-
-    return false;
-  }
-
-  const page_id_t &page() const { return m_page_id; }
-
-  const dict_index_t *index() const { return m_index; }
- private:
-  page_id_t m_page_id;
-  const dict_index_t *m_index;
-};
-
-/** All the pages need to cleanout within pcur */
-typedef std::vector<Page, ut::allocator<Page>> Pages;
-
-/** Committed txn container */
-typedef std::unordered_map<
-    trx_id_t, txn_commit_t, std::hash<trx_id_t>, std::equal_to<trx_id_t>,
-    ut::allocator<std::pair<const trx_id_t, txn_commit_t>>>
-    Txn_commits;
-
-/**
-  Collected pages that will be cleanout soon.
- */
-class Cleanout_pages {
- public:
-  explicit Cleanout_pages()
-      : m_pages(), m_txns(), m_page_num(0), m_txn_num(0), m_last_page() {}
-
-  virtual ~Cleanout_pages();
-
-  void init();
-
-  bool is_empty();
-
-  const Txn_commits *txns() const { return &m_txns; }
-
-  ulint page_count() const { return m_page_num; }
-
-  ulint txn_count() const { return m_txn_num; }
-
-  template <typename Func>
-  ulint iterate_page(Func &functor) {
-    ulint cleaned = 0;
-    for (auto it : m_pages) {
-      cleaned += functor(it);
-    }
-    return cleaned;
-  }
-
-  /**
-    Add the committed trx into hash map.
-    @param[in]    trx_id
-    @param[in]    trx_commit
-
-    @retval       true        Add success
-    @retval       false       Add failure
-  */
-  bool push_trx(trx_id_t trx_id, txn_commit_t txn_commit);
-  /**
-    Add the page which needed to cleanout into vector.
-
-    @param[in]      page_id
-    @param[in]      index
-  */
-  void push_page(const page_id_t &page_id, const dict_index_t *index);
-
- private:
-  Pages m_pages;
-  Txn_commits m_txns;
-  ulint m_page_num;
-  ulint m_txn_num;
-  Page m_last_page;
-};
+  /* Commit cleanout max num. */
+extern ulint srv_commit_cleanout_max_rows;
 
 /*----------------------------------------------------------------*/
 /* Lizard cleanout by cursor. */
 /*----------------------------------------------------------------*/
-
 class Cursor {
  public:
-  explicit Cursor(page_id_t page_id)
+  explicit Cursor()
       : m_old_stored(false),
         m_old_rec(nullptr),
         m_block(nullptr),
         m_index(nullptr),
         m_modify_clock(0),
-        m_block_when_stored(),
-        m_page_id(page_id),
-        m_is_used_by_tcn(false) {
+        m_block_when_stored() {
     m_block_when_stored.clear();
   }
 
-  explicit Cursor(bool is_tcn, page_id_t page_id)
-      : m_old_stored(false),
-        m_old_rec(nullptr),
-        m_block(nullptr),
-        m_index(nullptr),
-        m_modify_clock(0),
-        m_block_when_stored(),
-        m_page_id(page_id),
-        m_is_used_by_tcn(is_tcn) {
-    m_block_when_stored.clear();
-  }
-
-  Cursor(const Cursor &cursor);
+  Cursor(const Cursor &other);
 
   Cursor &operator=(const Cursor &);
 
@@ -313,25 +93,21 @@ class Cursor {
 
   bool restore_position(mtr_t *mtr, ut::Location location);
 
-  bool stored() const { return m_old_stored; }
+  virtual ulint cleanout() = 0;
 
-  rec_t *get_rec() const { return m_old_rec; }
-
-  dict_index_t *get_index() const { return m_index; }
-
-  buf_block_t *get_block() const { return m_block; }
-
-  page_id_t page_id() const { return m_page_id; }
-
-  const Txn_commits *txns() const { return &m_txns; }
-
-  void push_back(trx_id_t trx_id, txn_commit_t txn_commit) {
-    m_txns.insert(std::pair<trx_id_t, txn_commit_t>(trx_id, txn_commit));
+  /* Reset the cursor. */
+  virtual void reset() {
+    m_old_stored = false;
+    m_old_rec = nullptr;
+    m_block = nullptr;
+    m_index = nullptr;
+    m_modify_clock = 0;
+    m_block_when_stored.clear();
   }
 
-  bool used_by_tcn() const { return m_is_used_by_tcn; }
+  virtual ~Cursor() { reset(); }
 
- private:
+ protected:
   bool m_old_stored;
 
   rec_t *m_old_rec;
@@ -343,73 +119,382 @@ class Cursor {
   uint64_t m_modify_clock;
 
   buf::Block_hint m_block_when_stored;
-
-  page_id_t m_page_id;
-
-  /** Used by TCN cache */
-  Txn_commits m_txns;
-
-  bool m_is_used_by_tcn;
 };
 
-/** All the cursors need to cleanout within pcur */
-typedef std::vector<Cursor, ut::allocator<Cursor>> Cursors;
-
-/**
-  Collected cursor that will be cleanout soon.
- */
-class Cleanout_cursors {
+/*----------------------------------------------------------------*/
+/* CCursor extends Cursor for lizard primary key cleanout.  */
+/*----------------------------------------------------------------*/
+class CCursor : public Cursor {
  public:
-  explicit Cleanout_cursors()
-      : m_cursors(), m_txns(), m_cursor_num(0), m_txn_num(0) {}
+  explicit CCursor() : Cursor(), m_txn_rec(), m_stored(false) {}
 
-  virtual ~Cleanout_cursors();
+  CCursor(const CCursor &other)
+      : Cursor(other), m_txn_rec(other.m_txn_rec), m_stored(other.m_stored) {}
 
-  void init();
-
-  bool is_empty();
-
-  const Txn_commits *txns() const { return &m_txns; }
-
-  ulint cursor_count() const { return m_cursor_num; }
-
-  ulint txn_count() const { return m_txn_num; }
-
-  template <typename Func>
-  ulint iterate_cursor(Func &functor) {
-    ulint cleaned = 0;
-    for (auto it : m_cursors) {
-      cleaned += functor(it);
+  CCursor &operator=(const CCursor &other) {
+    if (this != &other) {
+      Cursor::operator=(other);
+      m_txn_rec = other.m_txn_rec;
+      m_stored = other.m_stored;
     }
-    return cleaned;
+    return (*this);
   }
 
-  /**
-    Add the committed trx into hash map.
-    @param[in]    trx_id
-    @param[in]    trx_commit
+  void set_txn_rec(const txn_rec_t &txn_rec) {
+    ut_ad(txn_rec.is_committed());
+    ut_ad(m_old_stored == true);
 
-    @retval       true        Add success
-    @retval       false       Add failure
-  */
-  bool push_trx(trx_id_t trx_id, txn_commit_t txn_commit);
-  /**
-    Add the page which needed to cleanout into vector.
+    m_txn_rec = txn_rec;
+    m_stored = true;
+  }
 
-    @param[in]      page_id
-    @param[in]      index
-  */
-  void push_cursor(const Cursor &cursor);
+  bool store(btr_pcur_t *pcur, const txn_rec_t &txn_rec) {
+    ut_ad(txn_rec.is_committed());
 
-  void push_cursor_by_page(const Cursor &cursor, trx_id_t trx_id,
-                           txn_commit_t txn_commit);
+    m_txn_rec = txn_rec;
+    m_stored = true;
+    return store_position(pcur);
+  }
+
+  bool store(dict_index_t *index, buf_block_t *block, rec_t *rec,
+             const txn_rec_t &txn_rec) {
+    ut_ad(m_txn_rec.is_committed());
+
+    m_txn_rec = txn_rec;
+    m_stored = true;
+    return store_position(index, block, rec);
+  }
+
+  ulint cleanout() override;
+
+  virtual void reset() override {
+    m_txn_rec.reset();
+    m_stored = false;
+    Cursor::reset();
+  }
+
+  ~CCursor() { reset(); }
 
  private:
-  Cursors m_cursors;
-  Txn_commits m_txns;
-  ulint m_cursor_num;
-  ulint m_txn_num;
+  txn_rec_t m_txn_rec;
+  bool m_stored;
 };
+
+/*----------------------------------------------------------------*/
+/* SCursor extends Cursor for gpp secondary key cleanout. */
+/*----------------------------------------------------------------*/
+
+class SCursor : public Cursor {
+ public:
+  explicit SCursor() : Cursor(), m_gpp_no(FIL_NULL), m_gpp_no_offset(0) {}
+
+  SCursor(const SCursor &other)
+      : Cursor(other),
+        m_gpp_no(other.m_gpp_no),
+        m_gpp_no_offset(other.m_gpp_no_offset),
+        m_stored(other.m_stored) {}
+
+  SCursor &operator=(const SCursor &other) {
+    if (this != &other) {
+      Cursor::operator=(other);
+      m_gpp_no = other.m_gpp_no;
+      m_gpp_no_offset = other.m_gpp_no_offset;
+      m_stored = other.m_stored;
+    }
+    return (*this);
+  }
+
+  bool store(btr_pcur_t *pcur, const ulint &gpp_no_offset) {
+    m_gpp_no_offset = gpp_no_offset;
+    return store_position(pcur);
+  }
+
+  ulint cleanout() override;
+
+  virtual void reset() override {
+    m_gpp_no = FIL_NULL;
+    m_gpp_no_offset = 0;
+    m_stored = false;
+
+    Cursor::reset();
+  }
+
+  void set_gpp_no(const page_no_t &gpp_no) {
+    ut_ad(m_gpp_no_offset != 0 && gpp_no != FIL_NULL);
+    m_gpp_no = gpp_no;
+    m_stored = true;
+  }
+
+  ~SCursor() { reset(); }
+
+ private:
+  /* Primary key page_no for gpp backfill. */
+  page_no_t m_gpp_no;
+
+  /* Offset of gpp_no in record. */
+  ulint m_gpp_no_offset;
+
+  bool m_stored;
+};
+
+/*----------------------------------------------------------------*/
+/* Cleanout interface */
+/*----------------------------------------------------------------*/
+
+class Cleanout {
+ public:
+  Cleanout() {}
+
+  virtual ~Cleanout() {}
+
+  virtual void clear() = 0;
+
+  /** Execute cleanout work. */
+  virtual void execute() = 0;
+};
+
+/*------------------------------------------------------------------------*/
+/* Scan_cleanout extends Cleanout for lizard and gpp backfill cleanout.   */
+/*------------------------------------------------------------------------*/
+class Scan_cleanout : public Cleanout {
+ private:
+  /** How many cursors can be saved to cleanout after scan. */
+  constexpr static size_t MAX_CURSORS = 3;
+
+ public:
+
+
+  explicit Scan_cleanout()
+      : Cleanout(),
+        m_clust_cursors(),
+        m_clust_num(0),
+        m_sec_cursors(),
+        m_sec_num(0) {}
+
+  virtual ~Scan_cleanout() { clear(); }
+
+  virtual void execute() override {
+    ulint cleaned = 0;
+    for (ulint i = 0; i < m_clust_num; i++) {
+      cleaned += m_clust_cursors[i].cleanout();
+    }
+    if (cleaned > 0) lizard_stats.scan_cleanout_clust_clean.add(cleaned);
+
+    cleaned = 0;
+    for (ulint i = 0; i < m_sec_num; i++) {
+      cleaned += m_sec_cursors[i].cleanout();
+    }
+    if (cleaned > 0) lizard_stats.scan_cleanout_sec_clean.add(cleaned);
+
+    clear();
+  }
+
+  virtual void clear() override {
+    m_clust_num = 0;
+    m_sec_num = 0;
+  }
+
+  bool is_empty() const { return m_clust_num == 0 && m_sec_num == 0; }
+
+  /** Acquire a secondary cursor and store record position for gpp cleanout.
+   *
+   * @param[in]		pcursor
+   * @param[in]		gpp no offset within sec record.
+   *
+   * @retval		cursor or nullptr if disable or unavailable slot */
+  SCursor *acquire_for_gpp(btr_pcur_t *pcur, ulint gpp_no_offset) {
+    SCursor *cur =nullptr;
+    if (opt_gpp_cleanout_disable) {
+      return nullptr;
+    }
+    if ((cur = acquire_sec()) != nullptr) {
+      cur->store(pcur, gpp_no_offset);
+      lizard_stats.cleanout_sec_collect.inc();
+    }
+    return cur;
+  }
+
+  /** Acquire a primary cursor and store record position for lizard cleanout.
+   *
+   * @param[in]		pcursor
+   * @param[in]		committed txn rec
+   *
+   * @retval		cursor or nullptr if disable or unavailable slot */
+  CCursor *acquire_for_lizard(btr_pcur_t *pcur, const txn_rec_t &txn_rec) {
+    CCursor *cur = nullptr;
+    if (opt_cleanout_disable) {
+      return nullptr;
+    }
+    if ((cur = acquire_clust()) != nullptr) {
+      cur->store(pcur, txn_rec);
+      lizard_stats.cleanout_clust_collect.inc();
+    }
+    return cur;
+  }
+
+ private:
+  /** Acquire a secondary cursor for cleanout.
+   *
+   * @retval		cursor or nullptr if disable or unavailable slot */
+  SCursor *acquire_sec() {
+    if (m_sec_num < MAX_CURSORS) {
+      m_sec_cursors[m_sec_num].reset();
+      return &m_sec_cursors[m_sec_num++];
+    }
+    return nullptr;
+  }
+  /** Acquire a primary cursor for cleanout.
+   *
+   * @retval		cursor or nullptr if disable or unavailable slot */
+  CCursor *acquire_clust() {
+    if (m_clust_num < MAX_CURSORS) {
+      m_clust_cursors[m_clust_num].reset();
+      return &m_clust_cursors[m_clust_num++];
+    }
+    return nullptr;
+  }
+
+ private:
+  CCursor m_clust_cursors[MAX_CURSORS];
+  ulint m_clust_num;
+
+  SCursor m_sec_cursors[MAX_CURSORS];
+  ulint m_sec_num;
+};
+
+/*------------------------------------------------------------------------*/
+/* Commit_cleanout extends Cleanout for lizard cleanout when commit.      */
+/*------------------------------------------------------------------------*/
+class Commit_cleanout : public Cleanout {
+ public:
+  /** How many cursors can be saved to static array after commit. If it
+  is greater than MAX_CURSORS, it will be saved to dynamic array. */
+  constexpr static size_t STATIC_CURSORS = 3;
+
+  constexpr static size_t MAX_CURSORS = 4096;
+
+ public:
+  explicit Commit_cleanout()
+      : Cleanout(),
+        m_dynamic_cursors(),
+        m_static_num(0),
+        m_dynamic_num(0),
+        m_txn_rec() {}
+
+  virtual ~Commit_cleanout() { clear(); }
+
+  virtual void clear() override {
+    m_dynamic_cursors.clear();
+    m_static_num = 0;
+    m_dynamic_num = 0;
+
+    m_txn_rec.reset();
+  }
+
+  void set_commit(const txn_rec_t &txn_rec) { m_txn_rec = txn_rec; }
+
+  virtual void execute() override {
+    if (m_static_num == 0 && m_dynamic_num == 0) {
+      ut_ad(m_dynamic_cursors.size() == 0);
+      return;
+    }
+
+    ulint cleaned = 0;
+
+    for (ulint i = 0; i < m_static_num; i++) {
+      m_static_cursors[i].set_txn_rec(m_txn_rec);
+      cleaned += m_static_cursors[i].cleanout();
+    }
+
+    for (auto &it : m_dynamic_cursors) {
+      it.set_txn_rec(m_txn_rec);
+      cleaned += it.cleanout();
+    }
+    if (stat_enabled) {
+      lizard_stats.commit_cleanout_collects.add(count());
+      lizard_stats.commit_cleanout_cleaned.add(cleaned);
+    }
+
+    clear();
+  }
+  ulint count() const { return m_static_num + m_dynamic_num; }
+  bool is_empty() const { return count() == 0; }
+
+  /** Push cusor into commit lizard cleanout and store record position.
+   *
+   * @param[in]		index     index
+   * @param[in]		block     buffer block
+   * @param[in]		rec       current rec
+   */
+  void push_cursor(dict_index_t *index, buf_block_t *block, rec_t *rec) {
+    CCursor ccursor;
+    if (count() < srv_commit_cleanout_max_rows) {
+      ccursor.store_position(index, block, rec);
+      push_clust(ccursor);
+    } else if (stat_enabled) {
+      lizard_stats.commit_cleanout_skip.inc();
+    }
+  }
+
+ private:
+  void push_clust(const CCursor &cursor) {
+    if (m_static_num < STATIC_CURSORS) {
+      m_static_cursors[m_static_num++] = cursor;
+    } else {
+      m_dynamic_cursors.push_back(cursor);
+      m_dynamic_num++;
+    }
+  }
+
+ private:
+  CCursor m_static_cursors[STATIC_CURSORS];
+
+  /* If m_static_num extends MAX_CURSORS, use m_dynamic_cursors. */
+  std::vector<CCursor, ut::allocator<CCursor>> m_dynamic_cursors;
+
+  ulint m_static_num;
+  ulint m_dynamic_num;
+
+  txn_rec_t m_txn_rec;
+};
+
+/**
+  Collect the page which need to cleanout
+
+  @param[in]        trx_id
+  @param[in]        txn rec         trx description and state
+  @param[in]        rec             current rec
+  @param[in]        index           cluster index
+  @parma[in]        offsets         rec_get_offsets(rec, index)
+  @param[in/out]    pcur            cursor
+*/
+extern void scan_cleanout_collect(const trx_id_t trx_id,
+                                  const txn_rec_t &txn_rec, const rec_t *rec,
+                                  const dict_index_t *index,
+                                  const ulint *offsets, btr_pcur_t *pcur);
+
+/**
+  Collect rows updated in current transaction.
+
+  @param[in]        thr             current session
+  @param[in]        cursor          btr cursor
+  @param[in]        rec             current rec
+  @param[in]        flags           mode flags for btr_cur operations
+*/
+extern void commit_cleanout_collect(que_thr_t *thr, btr_cur_t *cursor,
+                                    rec_t *rec, ulint flags);
+/**
+  After search row complete, do the cleanout.
+
+  @param[in]      prebuilt
+
+  @retval         count       cleaned records count
+*/
+extern void cleanout_after_read(row_prebuilt_t *prebuilt);
+/**
+  Cleanout rows at transaction commit.
+*/
+extern void cleanout_after_commit(trx_t *trx, bool serialised);
 
 }  // namespace lizard
 
