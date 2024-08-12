@@ -250,6 +250,8 @@ static void export_lizard_status(void) {
 
   lizard_vars.index_lock_guess_clust_miss =
       lizard_stats.index_lock_guess_clust_miss;
+
+  lizard_vars.flashback_area_query_cnt = lizard_stats.flashback_area_query_cnt;
 }
 
 static SHOW_VAR lizard_status_variables[] = {
@@ -568,6 +570,9 @@ static SHOW_VAR lizard_status_variables[] = {
     {"index_lock_guess_clust_miss",
      (char *)&lizard_vars.index_lock_guess_clust_miss, SHOW_LONG,
      SHOW_SCOPE_GLOBAL},
+
+    {"flashback_area_query_cnt", (char *)&lizard_vars.flashback_area_query_cnt,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
 
     {NullS, NullS, SHOW_LONG, SHOW_SCOPE_GLOBAL}};
 
