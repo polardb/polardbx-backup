@@ -281,3 +281,15 @@ static Sys_var_bool Sys_opt_index_format_gpp_enabled(
     "it will add gpp column on secondary index if suitable.",
     SESSION_VAR(opt_index_format_gpp_enabled), CMD_LINE(OPT_ARG), DEFAULT(true),
     NO_MUTEX_GUARD, IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
+
+static Sys_var_have Sys_have_xa_prepare_with_trx_slot(
+    "have_xa_prepare_with_trx_slot", "have_xa_prepare_with_trx_slot",
+    READ_ONLY NON_PERSIST GLOBAL_VAR(lizard::have_xa_prepare_with_trx_slot),
+    NO_CMD_LINE, NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr),
+    ON_UPDATE(nullptr), DEPRECATED_VAR(""));
+
+static Sys_var_have Sys_have_xa_async_commit(
+    "have_xa_async_commit", "have_xa_async_commit",
+    READ_ONLY NON_PERSIST GLOBAL_VAR(lizard::have_xa_async_commit), NO_CMD_LINE,
+    NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr), ON_UPDATE(nullptr),
+    DEPRECATED_VAR(""));

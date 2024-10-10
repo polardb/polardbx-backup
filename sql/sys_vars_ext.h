@@ -33,6 +33,7 @@
 #include "my_config.h"
 #include "my_sharedlib.h"
 #include "mysql_com.h"
+#include "sql_const.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -43,4 +44,20 @@
 
 // extern void customize_server_version();
 
+<<<<<<< HEAD
 #endif /* SYS_VARS_EXT_INCLUDED */
+=======
+static constexpr ulonglong DEFAULT_IMPORT_TABLESPACE_ITERATOR_INTERVAL = 0;
+extern ulonglong opt_import_tablespace_iterator_interval_ms;
+
+extern void customize_server_version();
+
+extern void print_build_info();
+
+namespace lizard {
+extern SHOW_COMP_OPTION have_xa_prepare_with_trx_slot;
+extern SHOW_COMP_OPTION have_xa_async_commit;
+}  // namespace lizard
+
+#endif /* SYS_VARS_EXT_INCLUDED */
+>>>>>>> 48a5e1975560 ([Feature] Adding options for transaction coordination log)
