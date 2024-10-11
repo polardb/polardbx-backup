@@ -986,6 +986,7 @@ MySQL clients support the protocol:
 #include "sql/recycle_bin/recycle_table.h"
 
 #include "sql/lizard/lizard_hb_freezer.h"
+#include "sql/xa/lizard_xa_trx.h"
 
 using std::max;
 using std::min;
@@ -8176,6 +8177,8 @@ int mysqld_main(int argc, char **argv)
 
   im::statement_outline_init(opt_initialize);
 
+  lizard::init_server_start_time_for_txn();
+
   (void)RUN_HOOK(server_state, after_recovery, (nullptr));
 
   if (Events::init(opt_noacl || opt_initialize))
@@ -9998,7 +10001,7 @@ SHOW_VAR status_vars[] = {
      SHOW_SCOPE_GLOBAL},
     {"Uptime", (char *)&show_starttime, SHOW_FUNC, SHOW_SCOPE_GLOBAL},
 #ifdef ENABLED_PROFILING
-    {"Uptime_since_flush_status", (char *)&show_flushstatustime, SHOW_FUNC,
+  {"Uptime_since_flush_status", (char *)&show_flushstatustime, SHOW_FUNC,
      SHOW_SCOPE_GLOBAL},
 #endif
     {"Ssl_session_cache_timeout",
