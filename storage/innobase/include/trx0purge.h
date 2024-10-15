@@ -46,6 +46,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifdef UNIV_HOTBACKUP
 #include "trx0sys.h"
 #endif /* UNIV_HOTBACKUP */
+#include "trx0trx.h"
 
 #include "lizard0purge.h"
 #include "lizard0read0types.h"

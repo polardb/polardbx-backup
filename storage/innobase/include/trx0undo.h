@@ -41,6 +41,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0xa.h"
 #include "univ.i"
 #include "fut0lst.h"
+#include "trx0trx.h"
 
 #include "lizard0undo0types.h"
 

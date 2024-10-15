@@ -126,15 +126,16 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ut0new.h"
 
 #include "lizard0cleanout0safe.h"
-#include "lizard0fsp.h"
-#include "xb0xb.h"
-#include "lizard0gcs.h"
-#include "lizard0txn.h"
-#include "lizard0undo0types.h"
-#include "lizard0gcs0hist.h"
-#include "lizard0undo.h"
-#include "lizard0gp.h"
 #include "lizard0erase.h"
+#include "lizard0fsp.h"
+#include "lizard0gcs.h"
+#include "lizard0gcs0hist.h"
+#include "lizard0gp.h"
+#include "lizard0txn.h"
+#include "lizard0txn0space.h"
+#include "lizard0undo.h"
+#include "lizard0undo0types.h"
+#include "xb0xb.h"
 
 /** fil_space_t::flags for hard-coded tablespaces */
 extern uint32_t predefined_flags;
