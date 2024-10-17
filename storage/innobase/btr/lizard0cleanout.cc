@@ -48,6 +48,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0row.h"
 #include "lizard0txn.h"
 #include "lizard0ut.h"
+#include "lizard0row0gpp.h"
 
 namespace lizard {
 

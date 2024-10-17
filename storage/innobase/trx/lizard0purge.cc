@@ -37,6 +37,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0row.h"
 #include "lizard0undo.h"
 #include "lizard0erase.h"
+#include "lizard0row0gpp.h"
 
 
 #include "mtr0log.h"
