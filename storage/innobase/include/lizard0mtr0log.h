@@ -36,7 +36,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "univ.i"
 #include <cstdint>
 
-class dict_index_t;
+struct dict_index_t;
 
 namespace lizard {
 

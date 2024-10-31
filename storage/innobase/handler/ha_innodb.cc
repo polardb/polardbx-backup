@@ -210,13 +210,13 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "lizard0cleanout.h"
 #include "lizard0cleanout0safe.h"
+#include "lizard0data0data.h"
 #include "lizard0dict.h"
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
 #include "lizard0mon.h"
 #include "lizard0read0read.h"
-#include "lizard0row.h" 
-#include "lizard0data0data.h"
+#include "lizard0row.h"
 #include "lizard0scn.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
@@ -227,8 +227,10 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0ha_innodb.h"
 #include "lizard0mysql.h"
 #include "lizard0tcn.h"
+#include "lizard0undo0retent.h"
 #include "lizard0xa.h"
 #include "lizard0xa.h"  // srv_stop_purge_no_heartbeat_timeout, ...
+
 #include "sql/dd/lizard_policy_types.h"
 #include "sql/xa_specification.h"
 
