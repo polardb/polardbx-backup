@@ -133,6 +133,7 @@ TARGET_LINK_LIBRARIES(xtrabackup
   ${GCRYPT_LIBS}
   ${ICU_LIBRARIES}
   crc
+  mysys
   )
 
 IF(NOT APPLE)

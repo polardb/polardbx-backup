@@ -110,6 +110,7 @@ Place, Suite 330, Boston, MA 02111-1307 USA
 #include "fil_cur.h"
 #include "keyring_components.h"
 #include "keyring_plugins.h"
+#include "os0enc.h"
 #include "read_filt.h"
 #include "redo_log.h"
 #include "space_map.h"
@@ -523,6 +524,9 @@ std::vector<ulint> invalid_encrypted_tablespace_ids;
 /** Enumeration of innodb_flush_method */
 extern TYPELIB innodb_flush_method_typelib;
 
+/** Enumeration of encrypt_algorithm */
+extern TYPELIB innodb_encrypt_algorithm_typelib;
+
 #include "caching_sha2_passwordopt-vars.h"
 #include "sslopt-vars.h"
 
@@ -785,7 +789,8 @@ enum options_xtrabackup {
   OPT_XTRA_CHECK_PRIVILEGES,
   OPT_XTRA_READ_BUFFER_SIZE,
   OPT_SKIP_FLUSH_BINARY_LOGS,
-  OPT_RDS_DISABLE_ESTIMATE_MEMORY
+  OPT_RDS_DISABLE_ESTIMATE_MEMORY,
+  OPT_RDS_ENCRYPT_ALGORITHM
 };
 
 struct my_option xb_client_options[] = {
@@ -1641,9 +1646,8 @@ Disable with --skip-innodb-checksums.",
      0, 0, 0, 0, 0, 0},
 
     {"rds-disable-estimate-memory", OPT_RDS_DISABLE_ESTIMATE_MEMORY,
-     "Disable estimate memory when backup",
-     &rds_disable_estimate_memory, &rds_disable_estimate_memory,
-     0, GET_BOOL, NO_ARG, true, 0, 0, 0, 0, 0},
+     "Disable estimate memory when backup", &rds_disable_estimate_memory,
+     &rds_disable_estimate_memory, 0, GET_BOOL, NO_ARG, true, 0, 0, 0, 0, 0},
 
     {"register_redo_log_consumer", OPT_REGISTER_REDO_LOG_CONSUMER,
      "Register a redo log consumer in the start of the backup. If this option "
@@ -1652,6 +1656,10 @@ Disable with --skip-innodb-checksums.",
      &xtrabackup_register_redo_log_consumer,
      &xtrabackup_register_redo_log_consumer, 0, GET_BOOL, NO_ARG, false, 0, 0,
      0, 0, 0},
+    {"innodb_encrypt_algorithm", OPT_RDS_ENCRYPT_ALGORITHM,
+     "Page data encrypt algorithm: sm4, aes_256_cbc.", &encrypt_algorithm,
+     &encrypt_algorithm, &innodb_encrypt_algorithm_typelib, GET_ENUM,
+     REQUIRED_ARG, AES_256_CBC, 0, 0, 0, 0, 0},
 
     {0, 0, 0, 0, 0, 0, GET_NO_ARG, NO_ARG, 0, 0, 0, 0, 0, 0}};
 
