@@ -32,15 +32,14 @@ License:       GPLv2
 URL:           http://gitlab.alibaba-inc.com/GalaxyEngine/percona-xtrabackup
 
 
-BuildRequires: cmake >= 2.8.12, libaio-devel, libgcrypt-devel, ncurses-devel, readline-devel
-BuildRequires: zlib-devel, libev-devel, libcurl-devel, libstdc++-static
-BuildRequires: devtoolset-7-gcc
-BuildRequires: devtoolset-7-gcc-c++
-BuildRequires: devtoolset-7-binutils
-BuildRequires: bison, libudev-devel, python-sphinx, procps-ng-devel
-Requires:      rsync
+%if "%{?dist}" == ".alios7"
+BuildRequires: cmake >= 3.8.2
+BuildRequires: make, libaio-devel, libgcrypt-devel, ncurses-devel, readline-devel
+BuildRequires: zlib-devel, libev-devel, libcurl-devel, libstdc++-static, openssl-devel
+BuildRequires: devtoolset-7-gcc, devtoolset-7-gcc-c++, devtoolset-7-binutils
+BuildRequires: bison, libudev-devel, python-sphinx, procps-ng-devel, rsync
+%endif
 
-%global __python %{__python3}
 
 BuildRoot:     %{_tmppath}/%{name}-%{version}-%{release}-root
 Packager:      jianwei.zhao@alibaba-inc.com
@@ -51,22 +50,53 @@ Prefix:        /u01/polardbx_engine_xtrabackup80
 # do not strip binary files, just compress man doc
 %define __os_install_post /usr/lib/rpm/brp-compress
 %define _unpackaged_files_terminate_build 0
+%global __python %{__python3}
 
 %description
 Percona XtraBackup is OpenSource online (non-blockable) backup solution for InnoDB and XtraDB engines
 
+
+%prep
+echo "dist" %{?dist}
+echo "_arch" %{?_arch}
+echo "_target_cpu" %{?_target_cpu}
+echo "_target_os" %{?_target_os}
+echo "_target_vendor" %{?_target_vendor}
+
+echo "_host_cpu" %{?_host_cpu}
+echo "_host_os" %{?_host_os}
+echo "__host_vendor" %{?__host_vendor}
+
+echo "_build_cpu" %{?_build_cpu}
+echo "_build_os" %{?_build_os}
+echo "_build_vendor" %{?_build_vendor}
+cat /etc/redhat-release
+
+
 %build
 cd $OLDPWD/../
 
+%if "%{?dist}" == ".alios7"
+      CMAKE_BIN=cmake
+%else
+      CMAKE_BIN=cmake3
+%endif
+
+%if "%{?_arch}" == "aarch64"
+    CFLAGS="-O3 -g -fexceptions -fno-strict-aliasing -Wl,-Bsymbolic"
+    CXXFLAGS="-O3 -g -fexceptions -fno-strict-aliasing -Wl,-Bsymbolic"
+%else
+    CFLAGS="-O3 -g -fexceptions  -static-libgcc -static-libstdc++ -fno-omit-frame-pointer -fno-strict-aliasing"
+    CXXFLAGS="-O3 -g -fexceptions -static-libgcc -static-libstdc++ -fno-omit-frame-pointer -fno-strict-aliasing"
+%endif
+
 CC=/opt/rh/devtoolset-7/root/usr/bin/gcc
 CXX=/opt/rh/devtoolset-7/root/usr/bin/g++
-CFLAGS="-O3 -g -fexceptions -static-libgcc -static-libstdc++ -fno-omit-frame-pointer -fno-strict-aliasing"
-CXXFLAGS="-O3 -g -fexceptions -static-libgcc -static-libstdc++ -fno-omit-frame-pointer -fno-strict-aliasing"
-export CC CXX CFLAGS CXXFLAGS
+export CC CXX CFLAGS CXXFLAGS CMAKE_BIN
 
 cat extra/boost/boost_1_77_0.tar.bz2.*  > extra/boost/boost_1_77_0.tar.bz2
 
-cmake -DBUILD_CONFIG=xtrabackup_release \
+$CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
       -DCMAKE_BUILD_TYPE="RelWithDebInfo" \
       -DCMAKE_INSTALL_PREFIX=%{prefix} \
       -DINSTALL_MANDIR=%{_mandir} \
@@ -77,7 +107,8 @@ cmake -DBUILD_CONFIG=xtrabackup_release \
 %install
 cd $OLDPWD/../
 rm -rf $RPM_BUILD_ROOT
-make install DESTDIR=$RPM_BUILD_ROOT  -j `cat /proc/cpuinfo | grep processor| wc -l` || make install DESTDIR=$RPM_BUILD_ROOT  -j `cat /proc/cpuinfo | grep processor| wc -l` 
+MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 40 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 40))
+make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL || make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL
 rm -rf $RPM_BUILD_ROOT/%{_libdir}/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/lib/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/docs/INFO_SRC

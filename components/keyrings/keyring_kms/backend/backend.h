@@ -139,7 +139,7 @@ class Keyring_kms_backend final {
   std::string keyring_kms_name_;
 
   /** Read only flag */
-  bool read_only_;
+  bool read_only_{false};
 
   /** In memory cache for keyring data */
   keyring_common::json_data::Json_writer json_writer_;

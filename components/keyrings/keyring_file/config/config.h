@@ -40,7 +40,7 @@ extern char *g_instance_path;
 class Config_pod {
  public:
   std::string config_file_path_;
-  bool read_only_;
+  bool read_only_{false};
 };
 
 /**

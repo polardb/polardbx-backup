@@ -102,15 +102,15 @@ elif [ x"$build_type" = x"Debug" ]; then
   CXXFLAGS="$COMMON_FLAGS"
 fi
 
-CC=gcc
-CXX=g++
+CC=/opt/rh/devtoolset-7/root/usr/bin/gcc
+CXX=/opt/rh/devtoolset-7/root/usr/bin/g++
 
 export CC CFLAGS CXX CXXFLAGS
 
 rm -rf CMakeCache.txt
-make clean
+#make clean
 cat extra/boost/boost_1_77_0.tar.bz2.*  > extra/boost/boost_1_77_0.tar.bz2
-cmake .                                    \
+cmake3 .                                    \
     -DCMAKE_BUILD_TYPE="$build_type"       \
     -DCMAKE_INSTALL_PREFIX="$dest_dir"     \
     -DCMAKE_COMPILE_COMMANDS=1             \
