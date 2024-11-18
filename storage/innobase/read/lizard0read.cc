@@ -78,7 +78,7 @@ void Vision::reset() {
   m_up_limit_id = TRX_ID_MAX;
   m_active = false;
   m_snapshot_vision = nullptr;
-  m_xa_vision.init();
+  m_xa_vision.reset();
 }
 
 VisionContainer::VisionList::VisionList() {
@@ -173,8 +173,6 @@ void VisionContainer::vision_open(trx_t *trx) {
     Snapshot_scn_vision v(vision->snapshot_scn(), 0);
     vision->m_up_limit_id = gcs_search_up_limit_tid<Snapshot_scn_vision>(&v);
   }
-
-  vision_collect_trx_group_ids(trx, vision);
 }
 
 /**
@@ -454,6 +452,17 @@ bool Vision::sees(trx_id_t id) const {
   }
 
   return id < m_up_limit_id;
+}
+
+/** Update xa related vision from xa transaction group context. */
+void Vision::xa_refresh(trx_t *trx) {
+  Xa_group *group = nullptr;
+  ut_ad(this == &trx->vision);
+
+  group = trx->xa_desc.group();
+  if (group) {
+    m_xa_vision.refresh(group);
+  }
 }
 
 /**

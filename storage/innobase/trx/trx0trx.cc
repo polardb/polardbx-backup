@@ -263,7 +263,7 @@ static void trx_init(trx_t *trx) {
 
   trx->vision.reset();
 
-  trx_release_xa_group_reference_if_need(trx);
+  lizard::trx_release_xa_group_if_need(trx);
 
   trx->xa_desc.reset();
 
@@ -559,7 +559,7 @@ static void trx_free(trx_t *&trx) {
 
   trx->mod_tables.clear();
 
-  trx_release_xa_group_reference_if_need(trx);
+  lizard::trx_release_xa_group_if_need(trx);
 
   trx->xa_desc.reset();
 
@@ -1513,7 +1513,7 @@ static void trx_start_low(
 
     trx_sys_rw_trx_add(trx);
 
-    trx_add_to_xa_group_if_need(trx);
+    lizard::trx_add_to_xa_group_if_need(trx);
   } else {
     trx->id = 0;
 
@@ -2487,6 +2487,9 @@ lizard::Vision *trx_assign_read_view(
   } else if (!trx->vision.is_active()) {
     lizard::trx_vision_open(trx);
   }
+
+  /* NOTES: This may result in performance degradation. */
+  trx->vision.xa_refresh(trx);
 
   return (&trx->vision);
 }
@@ -3717,7 +3720,7 @@ void trx_set_rw_mode(trx_t *trx) /*!< in/out: transaction that is RW */
 
   trx_sys_rw_trx_add(trx);
 
-  trx_add_to_xa_group_if_need(trx);
+  lizard::trx_add_to_xa_group_if_need(trx);
 }
 
 void trx_kill_blocking(trx_t *trx) {
