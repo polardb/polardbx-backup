@@ -455,11 +455,6 @@ bool Sql_cmd_xa_proc_ac_prepare::pc_execute(THD *thd) {
   n_global = (*m_list)[Xa_proc_ac_prepare::XA_PARAM_N_BRANCH]->val_int();
   n_local = (*m_list)[Xa_proc_ac_prepare::XA_PARAM_N_LOCAL_BRANCH]->val_int();
 
-  if (n_global > MAX_BRANCH || n_local > MAX_BRANCH) {
-    my_error(ER_XA_PROC_AC_TOO_MANY_PARTICIPANTS, MYF(0), n_global, n_local);
-    DBUG_RETURN(true);
-  }
-
   if (n_global == 0 || n_local == 0 || n_local > n_global) {
     my_error(ER_XA_PROC_INVALID_XA_BRANCH_PARAM, MYF(0), n_global, n_local);
     DBUG_RETURN(true);

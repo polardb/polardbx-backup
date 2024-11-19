@@ -820,8 +820,8 @@ static Exit_status collect_index_to_skip(
       case binary_log::GCN_LOG_EVENT:
         {
           Gcn_log_event *gcn_ev = dynamic_cast<Gcn_log_event *>(ev);
-          if (gcn_ev->have_commit_gcn()) {
-            seq = gcn_ev->get_commit_gcn().get_gcn();
+          if (gcn_ev->have_gcn()) {
+            seq = gcn_ev->gcn;
           } else {
             seq = 0;
           }
