@@ -26,6 +26,7 @@
 #include <mysql/components/services/log_builtins.h>
 #include <mysql/plugin_keyring.h>
 #include <memory>
+#include "include/mutex_lock.h"
 #include "my_compiler.h"
 #include "my_inttypes.h"
 #include "my_io.h"
@@ -53,7 +54,7 @@ static int check_key_id_file(MYSQL_THD thd MY_ATTRIBUTE((unused)),
 
   keyring_filename = value->val_str(value, buff, &len);
 
-  keyring_rds::Lock_helper wrlock(&keyring_rds::LOCK_keyring_rds, true);
+  MUTEX_LOCK(lock, &keyring_rds::LOCK_keyring_rds);
 
   if (keyring_filename == NULL || keyring_filename[0] == 0) {
     keyring_rds::Logger::log(ERROR_LEVEL,
