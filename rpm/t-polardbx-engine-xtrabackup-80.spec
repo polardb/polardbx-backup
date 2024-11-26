@@ -107,8 +107,9 @@ $CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
 %install
 cd $OLDPWD/../
 rm -rf $RPM_BUILD_ROOT
-MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 40 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 40))
+MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 80 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 80))
 make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL || make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL
+find $RPM_BUILD_ROOT -name "libprotobuf*"
 rm -rf $RPM_BUILD_ROOT/%{_libdir}/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/lib/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/docs/INFO_SRC
@@ -134,7 +135,9 @@ rm -rf $RPM_BUILD_ROOT
 %{prefix}/lib/plugin/keyring_file.so
 %{prefix}/lib/plugin/keyring_rds.so
 %{prefix}/bin/mysqlbinlogtailor
-
+%if "%{?_arch}" == "aarch64"
+%{prefix}/lib/private/libprotobuf*
+%endif
 
 %changelog
 * Fri Aug 31 2018 Evgeniy Patlan <evgeniy.patlan@percona.com>
