@@ -1,0 +1,3 @@
+--initialize --innodb_page_size=4k
+--innodb_buffer_pool_size=512M
+

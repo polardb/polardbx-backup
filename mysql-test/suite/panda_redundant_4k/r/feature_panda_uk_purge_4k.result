@@ -1,0 +1,388 @@
+#
+# This test verifies that purging works correctly with Panda unique keys
+# Testing both with and without flashback area option
+#
+select @@innodb_page_size;
+@@innodb_page_size
+4096
+select @@innodb_default_row_format;
+@@innodb_default_row_format
+redundant
+CREATE TABLE connections (
+trx_mysql_thread_id BIGINT PRIMARY KEY,
+name VARCHAR(200)
+) ENGINE=InnoDB;
+CREATE PROCEDURE show_locks ()
+BEGIN
+# this is needed because INFORMATION_SCHEMA.INNODB_TRX is refreshed with debounce 100ms
+SELECT SLEEP(1);
+SELECT
+connections.name, object_name, index_name, lock_type, lock_mode, lock_status, lock_data
+FROM connections
+JOIN INFORMATION_SCHEMA.INNODB_TRX USING (trx_mysql_thread_id)
+JOIN performance_schema.data_locks ON (trx_id=engine_transaction_id)
+ORDER BY 1,2,3,4,5,6,7;
+END //
+CREATE PROCEDURE register_connection (name VARCHAR(200))
+BEGIN
+INSERT INTO connections VALUES (CONNECTION_ID(), name);
+END //
+SET @old_innodb_stats_auto_recalc = @@innodb_stats_auto_recalc;
+SET GLOBAL innodb_stats_auto_recalc = OFF;
+SET @old_transaction_isolation = @@transaction_isolation;
+SET GLOBAL transaction_isolation = 'REPEATABLE-READ';
+SET @old_opt_index_format_panda_enabled = @@opt_index_format_panda_enabled;
+SET GLOBAL opt_index_format_panda_enabled=on;
+SET GLOBAL innodb_purge_stop_now = ON;
+SET GLOBAL innodb_undo_retention = 0;
+set global innodb_txn_retention = 600;
+CALL register_connection("con1");
+
+# PART 1: Test purging with standard tables (no flashback area)
+
+CREATE TABLE t1 (
+id INT PRIMARY KEY,
+uk_col INT,
+data VARCHAR(50),
+UNIQUE KEY (uk_col)
+) ENGINE=InnoDB;
+# Insert data with NULL and non-NULL values in the unique key
+INSERT INTO t1 VALUES (1, 10, 'Data 1');
+INSERT INTO t1 VALUES (2, 20, 'Data 2');
+INSERT INTO t1 VALUES (3, NULL, 'NULL data 1');
+INSERT INTO t1 VALUES (4, NULL, 'NULL data 2');
+INSERT INTO t1 VALUES (5, 30, 'Data 3');
+# Create versions for purging by updating records
+BEGIN;
+UPDATE t1 SET id = 11 WHERE uk_col = 10;
+UPDATE t1 SET id = 15 WHERE uk_col = 30;
+UPDATE t1 SET uk_col = 25 WHERE id = 2;
+COMMIT;
+# Delete some records to create delete-marked records
+BEGIN;
+DELETE FROM t1 WHERE id IN (2, 4);
+COMMIT;
+# Current data after updates and deletes
+begin;
+SELECT * FROM t1 for share;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t1	NULL	TABLE	IS	GRANTED	NULL
+con1	t1	PRIMARY	RECORD	S	GRANTED	1
+con1	t1	PRIMARY	RECORD	S	GRANTED	11
+con1	t1	PRIMARY	RECORD	S	GRANTED	15
+con1	t1	PRIMARY	RECORD	S	GRANTED	2
+con1	t1	PRIMARY	RECORD	S	GRANTED	3
+con1	t1	PRIMARY	RECORD	S	GRANTED	4
+con1	t1	PRIMARY	RECORD	S	GRANTED	5
+con1	t1	PRIMARY	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+begin;
+select uk_col, id from t1 force index(uk_col) for share;
+uk_col	id
+NULL	3
+10	11
+30	15
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t1	NULL	TABLE	IS	GRANTED	NULL
+con1	t1	uk_col	RECORD	S	GRANTED	10, 11
+con1	t1	uk_col	RECORD	S	GRANTED	20, 2
+con1	t1	uk_col	RECORD	S	GRANTED	25, 2
+con1	t1	uk_col	RECORD	S	GRANTED	30, 15
+con1	t1	uk_col	RECORD	S	GRANTED	NULL, 3
+con1	t1	uk_col	RECORD	S	GRANTED	NULL, 4
+con1	t1	uk_col	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+# Enable purging to clean up old versions and delete-marked records
+SET GLOBAL innodb_purge_run_now = ON;
+# Create some new records with same UK values as deleted/updated records
+INSERT INTO t1 VALUES (6, 20, 'Reused UK value from deleted id=2');
+INSERT INTO t1 VALUES (7, NULL, 'Another NULL value');
+INSERT INTO t1 VALUES (8, 25, 'UK value from updated record');
+# Verify that purging has cleaned up old versions
+begin;
+SELECT * FROM t1 ORDER BY id for share;
+id	uk_col	data
+3	NULL	NULL data 1
+6	20	Reused UK value from deleted id=2
+7	NULL	Another NULL value
+8	25	UK value from updated record
+11	10	Data 1
+15	30	Data 3
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t1	NULL	TABLE	IS	GRANTED	NULL
+con1	t1	PRIMARY	RECORD	S	GRANTED	11
+con1	t1	PRIMARY	RECORD	S	GRANTED	15
+con1	t1	PRIMARY	RECORD	S	GRANTED	3
+con1	t1	PRIMARY	RECORD	S	GRANTED	6
+con1	t1	PRIMARY	RECORD	S	GRANTED	7
+con1	t1	PRIMARY	RECORD	S	GRANTED	8
+con1	t1	PRIMARY	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+begin;
+select uk_col, id from t1 force index(uk_col) for share;
+uk_col	id
+NULL	3
+NULL	7
+10	11
+20	6
+25	8
+30	15
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t1	NULL	TABLE	IS	GRANTED	NULL
+con1	t1	uk_col	RECORD	S	GRANTED	10, 11
+con1	t1	uk_col	RECORD	S	GRANTED	20, 6
+con1	t1	uk_col	RECORD	S	GRANTED	25, 8
+con1	t1	uk_col	RECORD	S	GRANTED	30, 15
+con1	t1	uk_col	RECORD	S	GRANTED	NULL, 3
+con1	t1	uk_col	RECORD	S	GRANTED	NULL, 7
+con1	t1	uk_col	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+# Test that unique constraint still works properly after purging
+INSERT INTO t1 VALUES (9, 10, 'Should fail - duplicate UK');
+ERROR 23000: Duplicate entry '10' for key 't1.uk_col'
+# Test index efficiency after purge
+EXPLAIN SELECT * FROM t1 WHERE uk_col = 10;
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	t1	NULL	const	uk_col	uk_col	5	const	1	100.00	NULL
+Warnings:
+Note	1003	/* select#1 */ select '11' AS `id`,'10' AS `uk_col`,'Data 1' AS `data` from `test`.`t1` where true
+SELECT * FROM t1 WHERE uk_col = 10;
+id	uk_col	data
+11	10	Data 1
+EXPLAIN SELECT * FROM t1 WHERE uk_col IS NULL;
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	t1	NULL	ref	uk_col	uk_col	5	const	2	100.00	Using index condition
+Warnings:
+Note	1003	/* select#1 */ select `test`.`t1`.`id` AS `id`,`test`.`t1`.`uk_col` AS `uk_col`,`test`.`t1`.`data` AS `data` from `test`.`t1` where (`test`.`t1`.`uk_col` is null)
+SELECT * FROM t1 WHERE uk_col IS NULL;
+id	uk_col	data
+3	NULL	NULL data 1
+7	NULL	Another NULL value
+# Drop the table
+DROP TABLE t1;
+
+# PART 2: Test purging with flashback area enabled
+
+SET @base_seq = (SELECT CAST(variable_value AS UNSIGNED) FROM performance_schema.global_status WHERE variable_name = 'Lizard_current_gcn');
+set opt_flashback_area = 1;
+set global innodb_purge_stop_now=on;
+CREATE TABLE t2 (
+id INT PRIMARY KEY,
+uk_col INT,
+data VARCHAR(50),
+UNIQUE KEY (uk_col)
+) ENGINE=InnoDB;
+select * from information_schema.innodb_table_status where table_name='t2';
+SCHEMA_NAME	TABLE_NAME	PARTITION_NAME	options
+test	t2	NULL	avg_row_length=0;encrypt_type=N;flashback_area=1;key_block_size=0;keys_disabled=0;pack_record=1;stats_auto_recalc=0;stats_sample_pages=0;
+# Insert data with NULL and non-NULL values in the unique key
+xa start 'XID(1,1)';
+INSERT INTO t2 VALUES (1, 10, 'Data 1');
+INSERT INTO t2 VALUES (2, 20, 'Data 2');
+INSERT INTO t2 VALUES (3, NULL, 'NULL data 1');
+INSERT INTO t2 VALUES (4, NULL, 'NULL data 2');
+INSERT INTO t2 VALUES (5, 30, 'Data 3');
+xa end 'XID(1,1)';
+xa prepare 'XID(1,1)';
+set innodb_commit_seq =@base_seq + 10;
+Warnings:
+Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
+xa commit 'XID(1,1)';
+# Create versions for purging by updating records
+xa start 'XID(1,1)';
+UPDATE t2 SET id = 11 WHERE uk_col = 10;
+UPDATE t2 SET id = 15 WHERE uk_col = 30;
+UPDATE t2 SET uk_col = 25 WHERE id = 2;
+xa end 'XID(1,1)';
+xa prepare 'XID(1,1)';
+set innodb_commit_seq =@base_seq + 20;
+Warnings:
+Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
+xa commit 'XID(1,1)';
+# Delete some records to create delete-marked records
+xa start 'XID(1,1)';
+DELETE FROM t2 WHERE id IN (2, 4);
+xa end 'XID(1,1)';
+xa prepare 'XID(1,1)';
+set innodb_commit_seq =@base_seq + 30;
+Warnings:
+Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
+xa commit 'XID(1,1)';
+# Current data after updates and deletes
+begin;
+SELECT * FROM t2 ORDER BY id for share;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t2	NULL	TABLE	IS	GRANTED	NULL
+con1	t2	PRIMARY	RECORD	S	GRANTED	1
+con1	t2	PRIMARY	RECORD	S	GRANTED	11
+con1	t2	PRIMARY	RECORD	S	GRANTED	15
+con1	t2	PRIMARY	RECORD	S	GRANTED	2
+con1	t2	PRIMARY	RECORD	S	GRANTED	3
+con1	t2	PRIMARY	RECORD	S	GRANTED	4
+con1	t2	PRIMARY	RECORD	S	GRANTED	5
+con1	t2	PRIMARY	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+begin;
+select uk_col, id from t2 force index(uk_col) for share;
+uk_col	id
+NULL	3
+10	11
+30	15
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t2	NULL	TABLE	IS	GRANTED	NULL
+con1	t2	uk_col	RECORD	S	GRANTED	10, 11
+con1	t2	uk_col	RECORD	S	GRANTED	20, 2
+con1	t2	uk_col	RECORD	S	GRANTED	25, 2
+con1	t2	uk_col	RECORD	S	GRANTED	30, 15
+con1	t2	uk_col	RECORD	S	GRANTED	NULL, 3
+con1	t2	uk_col	RECORD	S	GRANTED	NULL, 4
+con1	t2	uk_col	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+# Enable purging to clean up old versions but maintain flashback history
+SET GLOBAL innodb_purge_run_now = ON;
+# Create some new records with same UK values as deleted/updated records
+xa start 'XID(1,1)';
+INSERT INTO t2 VALUES (6, 20, 'Reused UK value from deleted id=2');
+INSERT INTO t2 VALUES (7, NULL, 'Another NULL value');
+INSERT INTO t2 VALUES (8, 25, 'UK value from updated record');
+xa end 'XID(1,1)';
+xa prepare 'XID(1,1)';
+set innodb_commit_seq =@base_seq + 40;
+xa commit 'XID(1,1)';
+# Current data after inserts
+begin;
+SELECT * FROM t2 ORDER BY id for share;
+id	uk_col	data
+3	NULL	NULL data 1
+6	20	Reused UK value from deleted id=2
+7	NULL	Another NULL value
+8	25	UK value from updated record
+11	10	Data 1
+15	30	Data 3
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t2	NULL	TABLE	IS	GRANTED	NULL
+con1	t2	PRIMARY	RECORD	S	GRANTED	1
+con1	t2	PRIMARY	RECORD	S	GRANTED	11
+con1	t2	PRIMARY	RECORD	S	GRANTED	15
+con1	t2	PRIMARY	RECORD	S	GRANTED	2
+con1	t2	PRIMARY	RECORD	S	GRANTED	3
+con1	t2	PRIMARY	RECORD	S	GRANTED	4
+con1	t2	PRIMARY	RECORD	S	GRANTED	5
+con1	t2	PRIMARY	RECORD	S	GRANTED	6
+con1	t2	PRIMARY	RECORD	S	GRANTED	7
+con1	t2	PRIMARY	RECORD	S	GRANTED	8
+con1	t2	PRIMARY	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+begin;
+select uk_col, id from t2 force index(uk_col) for share;
+uk_col	id
+NULL	3
+NULL	7
+10	11
+20	6
+25	8
+30	15
+call show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con1	t2	NULL	TABLE	IS	GRANTED	NULL
+con1	t2	uk_col	RECORD	S	GRANTED	10, 11
+con1	t2	uk_col	RECORD	S	GRANTED	20, 6
+con1	t2	uk_col	RECORD	S	GRANTED	25, 8
+con1	t2	uk_col	RECORD	S	GRANTED	30, 15
+con1	t2	uk_col	RECORD	S	GRANTED	NULL, 3
+con1	t2	uk_col	RECORD	S	GRANTED	NULL, 7
+con1	t2	uk_col	RECORD	S	GRANTED	supremum pseudo-record
+commit;
+# Verify flashback query still works after purge
+select uk_col, id from t2 as of gcn @base_seq + 1 force index(uk_col);
+ERROR HY000: Snapshot too old
+set query_via_flashback_area = 1;
+select * from t2 as of gcn @base_seq + 1;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+select uk_col, id from t2 as of gcn @base_seq + 11 force index(uk_col);
+ERROR HY000: Snapshot too old
+set query_via_flashback_area = 1;
+select * from t2 as of gcn @base_seq + 11;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+select uk_col, id from t2 as of gcn @base_seq + 21 force index(uk_col);
+ERROR HY000: Snapshot too old
+set query_via_flashback_area = 1;
+select * from t2 as of gcn @base_seq + 21;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+select uk_col, id from t2 as of gcn @base_seq + 31 force index(uk_col);
+ERROR HY000: Snapshot too old
+set query_via_flashback_area = 1;
+select * from t2 as of gcn @base_seq + 31;
+id	uk_col	data
+3	NULL	NULL data 1
+11	10	Data 1
+15	30	Data 3
+select uk_col, id from t2 as of gcn @base_seq + 41 force index(uk_col);
+uk_col	id
+NULL	3
+NULL	7
+10	11
+20	6
+25	8
+30	15
+select * from t2 as of gcn @base_seq + 41;
+id	uk_col	data
+3	NULL	NULL data 1
+6	20	Reused UK value from deleted id=2
+7	NULL	Another NULL value
+8	25	UK value from updated record
+11	10	Data 1
+15	30	Data 3
+# Drop the table
+DROP TABLE t2;
+# Clean up
+SET GLOBAL innodb_stats_auto_recalc = @old_innodb_stats_auto_recalc;
+SET GLOBAL transaction_isolation = @old_transaction_isolation;
+SET GLOBAL opt_flashback_area = default;
+SET GLOBAL innodb_undo_retention = default;
+set global innodb_txn_retention = default;
+SET GLOBAL opt_index_format_panda_enabled=@old_opt_index_format_panda_enabled;
+SET GLOBAL innodb_purge_run_now = ON;
+DROP PROCEDURE show_locks;
+DROP PROCEDURE register_connection;
+DROP TABLE connections;

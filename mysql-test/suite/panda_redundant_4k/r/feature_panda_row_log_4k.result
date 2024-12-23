@@ -1,0 +1,602 @@
+select @@innodb_page_size;
+@@innodb_page_size
+4096
+select @@innodb_default_row_format;
+@@innodb_default_row_format
+redundant
+CREATE PROCEDURE InsertIncrementData(IN num INT)
+BEGIN
+DECLARE current_id INT DEFAULT 0;
+DECLARE current_k VARCHAR(100);
+WHILE current_id <= num * 2 DO
+SET current_k = LPAD(current_id, 100, '0');
+INSERT INTO t2 (id, k) VALUES (current_id, current_k);
+SET current_id = current_id + 2;
+END WHILE;
+END |
+###########################################################
+# (1. low=uk,rec!=inf,up<uk | contains null) + (insert)  ==  Normal insert
+create table t1 (id int primary key, c1 int, c2 int);
+insert into t1 values (1,1,null), (3,3,null);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+ALTER TABLE t1 ADD unique key (c1,c2), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 1, null);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	NULL
+2	1	NULL
+3	3	NULL
+select id,c1,c2 from t1 force index(c1);
+id	c1	c2
+1	1	NULL
+2	1	NULL
+3	3	NULL
+drop table t1;
+###########################################################
+# (1. low=uk,rec!=inf,up<uk | not contains null) + (insert)  ==  Duplicate insert
+create table t1 (id int primary key, c1 int);
+insert into t1 values (1, 10),(10,100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '10' for key 't1.c1'
+select id,c1 from t1 force index(primary);
+id	c1
+1	10
+2	10
+10	100
+drop table t1;
+include/assert_grep.inc [Check the low_match=1,up_match=0, rec==user_rec, next_rec==user_rec]
+###########################################################
+# (2. low=uk+pk,rec!=inf,up<uk) + (insert)  ==  Ignore current insert row_log
+# Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int PRIMARY KEY, c1 int, c2 int, UNIQUE KEY uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+INSERT INTO t1 VALUES (2,2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+UPDATE t1 SET id=2 WHERE id = 1;
+ERROR 23000: Duplicate entry '2' for key 't1.PRIMARY'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+2	2	2
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+2	2
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+2	2
+drop table t1;
+SET GLOBAL debug = "-d,ib_create_index";
+include/assert_grep.inc [Check a insert row log has been apply]
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int PRIMARY KEY, c1 int, c2 int, UNIQUE KEY uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+INSERT INTO t1 VALUES (2,2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+UPDATE t1 SET id=2 WHERE id = 1;
+ERROR 23000: Duplicate entry '2' for key 't1.PRIMARY'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+2	2	2
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+2	2
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+2	2
+drop table t1;
+SET GLOBAL debug = "-d,ib_create_index";
+include/assert_grep.inc [Check no insert row log has been apply]
+###########################################################
+# (3, low>=uk,rec=inf) + (insert)  ==  Normal insert
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL DEBUG="+d,row_log_apply_skip_inf_check";
+set opt_index_format_panda_enabled=off;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=66;
+insert into t2 values (67, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '0000000000000000000000000000000000000000000000000000000000000000' for key 't2.k'
+select sum(id) from t2 force index(primary);
+sum(id)
+10101
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10101
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+drop table t2;
+SET GLOBAL DEBUG="-d,row_log_apply_skip_inf_check";
+include/assert_grep.inc [Check the low_match=1,up_match=0, rec==infimum, next_rec==user_rec]
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=off;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=66;
+insert into t2 values (67, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+Warnings:
+Warning	1831	Duplicate index 'k' defined on the table 'test.t2'. This is deprecated and will be disallowed in a future release.
+select sum(id) from t2 force index(primary);
+sum(id)
+10101
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10101
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+select sum(id) from t2 force index(k);
+sum(id)
+10101
+select sum(k) from t2 force index(k);
+sum(k)
+10100
+drop table t2;
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL DEBUG="+d,row_log_apply_skip_inf_check";
+set opt_index_format_panda_enabled=1;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=50;
+insert into t2 values (51, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '0000000000000000000000000000000000000000000000000000000000000000' for key 't2.k'
+select sum(id) from t2 force index(primary);
+sum(id)
+10101
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10101
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+drop table t2;
+SET GLOBAL DEBUG="-d,row_log_apply_skip_inf_check";
+include/assert_grep.inc [Check the low_match=1,up_match=0, rec==infimum, next_rec==user_rec]
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=1;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=50;
+insert into t2 values (51, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+Warnings:
+Warning	1831	Duplicate index 'k' defined on the table 'test.t2'. This is deprecated and will be disallowed in a future release.
+select sum(id) from t2 force index(primary);
+sum(id)
+10101
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10101
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+select sum(id) from t2 force index(k);
+sum(id)
+10101
+select sum(k) from t2 force index(k);
+sum(k)
+10100
+drop table t2;
+###########################################################
+# (4. low<uk,up<uk) + (insert)  ==  Normal insert
+create table t1 (id int primary key, c1 int);
+insert into t1 values (1, 10);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 20);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1 from t1 force index(primary);
+id	c1
+1	10
+2	20
+select id,c1 from t1 force index(c1);
+id	c1
+1	10
+2	20
+drop table t1;
+###########################################################
+# (5. low<uk,up=uk | contains null) + (insert)  ==  Normal insert
+create table t1 (id int primary key, c1 int, c2 int);
+insert into t1 values (1,1,null);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+ALTER TABLE t1 ADD unique key (c1,c2), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 1, null);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+0	1	NULL
+1	1	NULL
+select id,c1,c2 from t1 force index(c1);
+id	c1	c2
+0	1	NULL
+1	1	NULL
+drop table t1;
+###########################################################
+# (5. low<uk,up=uk | not contains null) + (insert)  ==  Duplicate insert (Normal UK)
+# For Panda Index, it searches entry only by uk, so it can't reach (5. low<uk,up=uk | not contains null)
+# in the same testcase, but (1. low=uk,rec!=inf,up<uk | not contains null)
+create table t1 (id int primary key, c1 int);
+SET GLOBAL innodb_limit_optimistic_insert_debug=3;
+insert into t1 values (-10,-100),(-9,-90),(-8,-80),(-7,-70),(-6,-60),(-5,-50),(-4,-40),(10,100),(11,110),(12,120);
+insert into t1 values (1, 10);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=off;
+ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '10' for key 't1.c1'
+select id,c1 from t1 force index(primary);
+id	c1
+-10	-100
+-9	-90
+-8	-80
+-7	-70
+-6	-60
+-5	-50
+-4	-40
+0	10
+1	10
+10	100
+11	110
+12	120
+drop table t1;
+SET GLOBAL innodb_limit_optimistic_insert_debug=0;
+include/assert_grep.inc [Check the low_match=0,up_match=1, rec==user_rec, next_rec==user_rec]
+create table t1 (id int primary key, c1 int);
+SET GLOBAL innodb_limit_optimistic_insert_debug=3;
+insert into t1 values (-10,-100),(-9,-90),(-8,-80),(-7,-70),(-6,-60),(-5,-50),(-4,-40),(10,100),(11,110),(12,120);
+insert into t1 values (1, 10);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '10' for key 't1.c1'
+select id,c1 from t1 force index(primary);
+id	c1
+-10	-100
+-9	-90
+-8	-80
+-7	-70
+-6	-60
+-5	-50
+-4	-40
+0	10
+1	10
+10	100
+11	110
+12	120
+drop table t1;
+SET GLOBAL innodb_limit_optimistic_insert_debug=0;
+include/assert_grep.inc [Check the low_match=1,up_match=0, rec==user_rec, next_rec==user_rec]
+###########################################################
+# Special case for (5. low<uk,up=uk | not contains null) + (insert)
+# which is (low<uk,up=uk, next_rec=supremum | not contains null), caused by optimistically delete the first record of the leaf nodes.
+# This special case is not duplicate for real, but we can't tell whether it is real duplicate
+# condition or just a misunderstanding caused by inconsistency between branch and leaf nodes. 
+# 
+# Panda Index searches b-tree only by uk if the entry does not have nullable field,
+# so it will never reach the special case. 
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=off;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=66;
+insert into t2 values (65, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+ERROR 23000: Duplicate entry '0000000000000000000000000000000000000000000000000000000000000000' for key 't2.k'
+select sum(id) from t2 force index(primary);
+sum(id)
+10099
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10099
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+drop table t2;
+include/assert_grep.inc [Check the low_match=0,up_match=1, rec==user_rec, next_rec==supremum rec]
+drop table if exists t2;
+Warnings:
+Note	1051	Unknown table 'test.t2'
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=1;
+ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+delete from t2 where id=50;
+insert into t2 values (49, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+Warnings:
+Warning	1831	Duplicate index 'k' defined on the table 'test.t2'. This is deprecated and will be disallowed in a future release.
+select sum(id) from t2 force index(primary);
+sum(id)
+10099
+select sum(k) from t2 force index(primary);
+sum(k)
+10100
+select sum(id) from t2 force index(k_1);
+sum(id)
+10099
+select sum(k) from t2 force index(k_1);
+sum(k)
+10100
+select sum(id) from t2 force index(k);
+sum(id)
+10099
+select sum(k) from t2 force index(k);
+sum(k)
+10100
+drop table t2;
+###########################################################
+# (1. low=uk,rec!=inf,up<uk ) + (delete)  == Normal delete (Panda Index)
+# (2. low=uk+pk,rec!=inf,up<uk ) + (delete)  == Normal delete (Normal UK)
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int);
+INSERT INTO t1 VALUES (1,1);
+INSERT INTO t1 VALUES (2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+ALTER TABLE t1 ADD UNIQUE KEY uk1(c1);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+DELETE FROM t1 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1 from t1 force index(primary);
+id	c1
+2	2
+select id,c1 from t1 force index(uk1);
+id	c1
+2	2
+drop table t1;
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int);
+INSERT INTO t1 VALUES (1,1);
+INSERT INTO t1 VALUES (2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+ALTER TABLE t1 ADD UNIQUE KEY uk1(c1);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+DELETE FROM t1 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1 from t1 force index(primary);
+id	c1
+2	2
+select id,c1 from t1 force index(uk1);
+id	c1
+2	2
+drop table t1;
+###########################################################
+# (1. low=uk,rec=inf,up<uk ) + (delete)  ==  Ignore current delete row_log (Normal UK)
+# Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (2,1,1);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check a delete row log has been apply]
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (2,1,1);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check a delete row log has been apply]
+###########################################################
+# (4. low<uk,up<uk) + (delete)  ==  Ignore current delete row_log (Normal UK)
+# Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (2,1,2);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check a delete row log has been apply]
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (2,1,2);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check no delete row log has been apply]
+###########################################################
+# (5. low<uk,up=uk) + (delete)  ==  Ignore current delete row_log (Normal UK)
+# Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (0,1,1);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check a delete row log has been apply]
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+INSERT INTO t1 VALUES (0,1,1);
+ERROR 23000: Duplicate entry '1' for key 't1.uk1'
+SET DEBUG_SYNC = 'now SIGNAL s2';
+select id,c1,c2 from t1 force index(primary);
+id	c1	c2
+1	1	1
+select id,c1 from t1 force index(uk1);
+id	c1
+1	1
+select id,c2 from t1 force index(uk2);
+id	c2
+1	1
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+include/assert_grep.inc [Check a delete row log has been apply]
+SET opt_index_format_panda_enabled=off;
+DROP PROCEDURE InsertIncrementData;

@@ -1,0 +1,457 @@
+CREATE TABLE connections (
+trx_mysql_thread_id BIGINT PRIMARY KEY,
+name VARCHAR(200)
+) ENGINE=InnoDB;
+CREATE PROCEDURE show_locks ()
+BEGIN
+# this is needed because INFORMATION_SCHEMA.INNODB_TRX is refreshed with debounce 100ms
+SELECT SLEEP(1);
+SELECT
+connections.name, object_name, index_name, lock_type, lock_mode, lock_status, lock_data
+FROM connections
+JOIN INFORMATION_SCHEMA.INNODB_TRX USING (trx_mysql_thread_id)
+JOIN performance_schema.data_locks ON (trx_id=engine_transaction_id)
+ORDER BY 1,2,3,4,5,6,7;
+END //
+CREATE PROCEDURE register_connection (name VARCHAR(200))
+BEGIN
+INSERT INTO connections VALUES (CONNECTION_ID(), name);
+END //
+CALL register_connection("con1");
+CALL register_connection("con2");
+SET GLOBAL innodb_lock_wait_timeout = 1;
+SET innodb_lock_wait_timeout = 1;
+SET GLOBAL innodb_purge_stop_now = ON;
+SELECT @@innodb_page_size;
+@@innodb_page_size
+16384
+CREATE PROCEDURE table_t1_creation()
+BEGIN
+DECLARE i INT DEFAULT 1;
+DECLARE num INT DEFAULT 7;
+DROP TABLE IF EXISTS t1;
+CREATE TABLE t1 (
+a int NOT NULL,
+b int NOT NULL,
+c int NOT NULL,
+pad varchar(8192),
+PRIMARY KEY(a),
+UNIQUE KEY (b)
+) ENGINE=innodb AUTO_INCREMENT=0;
+WHILE i <= num DO
+INSERT INTO t1 VALUES (i, i, i, REPEAT('a',3000));
+SET i = i + 1;
+END WHILE;
+END|
+# Case 1: PK duplicate
+# connection con2
+SET opt_index_format_panda_enabled = TRUE;
+call table_t1_creation();
+# Make alter table wait
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'row_log_table_apply1_before SIGNAL s1 WAIT_FOR s2';
+# Rebuild the table
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (c), ALGORITHM=INPLACE, LOCK=NONE;
+# connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+BEGIN;
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+3	3	3
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+DELETE FROM t1 where b=3;
+INSERT INTO t1 VALUES (0, 3, 0, REPEAT('a',3000));
+INSERT INTO t1 VALUES (9, 9, 9, REPEAT('a',3000));
+UPDATE t1 SET c=100 where b=9;
+INSERT INTO t1 VALUES (9, 10, 10, REPEAT('a',3000));
+ERROR 23000: Duplicate entry '9' for key 't1.PRIMARY'
+INSERT INTO t1 VALUES (10, 10, 100, REPEAT('a',3000));
+select a,b,c from t1;
+a	b	c
+0	3	0
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+10	10	100
+COMMIT;
+# Let Alter table continue
+SET DEBUG_SYNC = 'now SIGNAL s2';
+# connection con2
+ERROR 23000: Duplicate entry '100' for key 't1.PRIMARY'
+select a,b,c from t1;
+a	b	c
+0	3	0
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+10	10	100
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+DROP TABLE t1;
+# Case 2: UK duplicate
+# connection con2
+SET opt_index_format_panda_enabled = TRUE;
+call table_t1_creation();
+# Make alter table wait
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'row_log_table_apply1_before SIGNAL s1 WAIT_FOR s2';
+# Rebuild the table
+SET opt_index_format_panda_enabled = FALSE;
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (c), ALGORITHM=INPLACE, LOCK=NONE;
+# connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+BEGIN;
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+3	3	3
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+DELETE FROM t1 where b=3;
+INSERT INTO t1 VALUES (9, 9, 9, REPEAT('a',3000));
+UPDATE t1 SET c=100 where b=9;
+INSERT INTO t1 VALUES (9, 10, 10, REPEAT('a',3000));
+ERROR 23000: Duplicate entry '9' for key 't1.PRIMARY'
+INSERT INTO t1 VALUES (10, 9, 10, REPEAT('a',3000));
+ERROR 23000: Duplicate entry '9' for key 't1.b'
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+COMMIT;
+# Let Alter table continue
+SET DEBUG_SYNC = 'now SIGNAL s2';
+# connection con2
+ERROR 23000: Duplicate entry '9' for key 't1.b'
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+DROP TABLE t1;
+# Case 3: Standard UK 
+# connection con2
+SET opt_index_format_panda_enabled = FALSE;
+call table_t1_creation();
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	INDEX
+INSERT INTO t1 VALUES (11, 11, 11, REPEAT('a',3000));
+UPDATE t1 SET a=12 where b=11;
+UPDATE t1 SET a=13 where b=11;
+UPDATE t1 SET a=14 where b=11;
+UPDATE t1 SET a=15 where b=11;
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 11
+con2	t1	b	RECORD	S	GRANTED	11, 12
+con2	t1	b	RECORD	S	GRANTED	11, 13
+con2	t1	b	RECORD	S	GRANTED	11, 14
+con2	t1	b	RECORD	S	GRANTED	11, 15
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+COMMIT;
+# Make alter table wait
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'row_log_table_apply1_before SIGNAL s1 WAIT_FOR s2';
+# Rebuild the table
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (c), ALGORITHM=INPLACE, LOCK=NONE;
+# connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+BEGIN;
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+3	3	3
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+15	11	11
+DELETE FROM t1 where b=3;
+INSERT INTO t1 VALUES (9, 9, 9, REPEAT('a',3000));
+UPDATE t1 SET c=100 where b=9;
+INSERT INTO t1 VALUES (9, 10, 10, REPEAT('a',3000));
+ERROR 23000: Duplicate entry '9' for key 't1.PRIMARY'
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+15	11	11
+COMMIT;
+INSERT INTO t1 VALUES (12, 12, 12, REPEAT('a',3000));
+UPDATE t1 SET a=13 where b=12;
+UPDATE t1 SET a=14 where b=12;
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+12	14
+COMMIT;
+# Let Alter table continue
+SET DEBUG_SYNC = 'now SIGNAL s2';
+# connection con2
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+15	11	11
+14	12	12
+9	9	100
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	INDEX
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+12	14
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 11
+con2	t1	b	RECORD	S	GRANTED	12, 12
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+con2	t1	PRIMARY	RECORD	S,REC_NOT_GAP	GRANTED	11
+con2	t1	PRIMARY	RECORD	S,REC_NOT_GAP	GRANTED	12
+COMMIT;
+DROP TABLE t1;
+# Case 4: Panda UK 
+# connection con2
+SET opt_index_format_panda_enabled = TRUE;
+call table_t1_creation();
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+INSERT INTO t1 VALUES (11, 11, 11, REPEAT('a',3000));
+UPDATE t1 SET a=12 where b=11;
+UPDATE t1 SET a=13 where b=11;
+UPDATE t1 SET a=14 where b=11;
+UPDATE t1 SET a=15 where b=11;
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 15
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+COMMIT;
+# Make alter table wait
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'row_log_table_apply1_before SIGNAL s1 WAIT_FOR s2';
+# Rebuild the table
+SET opt_index_format_panda_enabled = TRUE;
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (c), ALGORITHM=INPLACE, LOCK=NONE;
+# connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+BEGIN;
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+3	3	3
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+15	11	11
+DELETE FROM t1 where b=3;
+INSERT INTO t1 VALUES (9, 9, 9, REPEAT('a',3000));
+UPDATE t1 SET c=100 where b=9;
+INSERT INTO t1 VALUES (9, 10, 10, REPEAT('a',3000));
+ERROR 23000: Duplicate entry '9' for key 't1.PRIMARY'
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+9	9	100
+15	11	11
+COMMIT;
+INSERT INTO t1 VALUES (12, 12, 12, REPEAT('a',3000));
+UPDATE t1 SET a=13 where b=12;
+UPDATE t1 SET a=14 where b=12;
+UPDATE t1 SET a=16 where b=12;
+UPDATE t1 SET a=17 where b=12;
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+12	17
+COMMIT;
+# Let Alter table continue
+SET DEBUG_SYNC = 'now SIGNAL s2';
+# connection con2
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+15	11	11
+17	12	12
+9	9	100
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+12	17
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 11
+con2	t1	b	RECORD	S	GRANTED	12, 12
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+con2	t1	PRIMARY	RECORD	S,REC_NOT_GAP	GRANTED	11
+con2	t1	PRIMARY	RECORD	S,REC_NOT_GAP	GRANTED	12
+COMMIT;
+DROP TABLE t1;
+# Case 5: row log applied
+# connection con2
+SET opt_index_format_panda_enabled = TRUE;
+call table_t1_creation();
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+INSERT INTO t1 VALUES (11, 11, 11, REPEAT('a',3000));
+UPDATE t1 SET a=12 where b=11;
+UPDATE t1 SET a=13 where b=11;
+UPDATE t1 SET a=14 where b=11;
+UPDATE t1 SET a=15 where b=11;
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 15
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+COMMIT;
+# Make alter table wait
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'commit_inplace_after_index_build SIGNAL s1 WAIT_FOR s2';
+# Rebuild the table
+SET opt_index_format_panda_enabled = TRUE;
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (c), ALGORITHM=INPLACE, LOCK=NONE;
+# connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+OBJECT_TYPE	OBJECT_SCHEMA	OBJECT_NAME	COLUMN_NAME	LOCK_TYPE	LOCK_DURATION	LOCK_STATUS
+GLOBAL	NULL	NULL	NULL	INTENTION_EXCLUSIVE	STATEMENT	GRANTED
+BACKUP LOCK	NULL	NULL	NULL	INTENTION_EXCLUSIVE	TRANSACTION	GRANTED
+SCHEMA	test	NULL	NULL	INTENTION_EXCLUSIVE	TRANSACTION	GRANTED
+TABLE	test	t1	NULL	SHARED_UPGRADABLE	TRANSACTION	GRANTED
+TABLESPACE	NULL	test/t1	NULL	INTENTION_EXCLUSIVE	TRANSACTION	GRANTED
+TABLE	test	#sql-temporary#	NULL	EXCLUSIVE	STATEMENT	GRANTED
+GLOBAL	NULL	NULL	NULL	INTENTION_EXCLUSIVE	TRANSACTION	GRANTED
+TABLESPACE	NULL	test/t1	NULL	EXCLUSIVE	TRANSACTION	GRANTED
+TABLE	test	#sql-temporary#	NULL	EXCLUSIVE	TRANSACTION	GRANTED
+# Let Alter table continue
+SET DEBUG_SYNC = 'now SIGNAL s2';
+# connection con2
+select a,b,c from t1;
+a	b	c
+1	1	1
+2	2	2
+3	3	3
+4	4	4
+5	5	5
+6	6	6
+7	7	7
+15	11	11
+select * from INFORMATION_SCHEMA.INNODB_INDEX_STATUS where table_name='t1';
+SCHEMA_NAME	TABLE_NAME	INDEX_NAME	GPP_ENABLED	INDEX_PAGE_TYPE
+test	t1	PRIMARY	0	INDEX
+test	t1	b	1	PANDA_INDEX
+BEGIN;
+SELECT b, a FROM t1 WHERE b> 10 FOR SHARE;
+b	a
+11	15
+CALL show_locks();
+SLEEP(1)
+0
+name	object_name	index_name	lock_type	lock_mode	lock_status	lock_data
+con2	t1	NULL	TABLE	IS	GRANTED	NULL
+con2	t1	b	RECORD	S	GRANTED	11, 11
+con2	t1	b	RECORD	S	GRANTED	supremum pseudo-record
+con2	t1	PRIMARY	RECORD	S,REC_NOT_GAP	GRANTED	11
+COMMIT;
+DROP TABLE t1;
+DROP PROCEDURE table_t1_creation;
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG = '';
+SET GLOBAL innodb_lock_wait_timeout = default;
+DROP PROCEDURE show_locks;
+DROP PROCEDURE register_connection;
+DROP TABLE connections;

@@ -1,0 +1,2 @@
+--let $EXTRA_ARGS=--innodb_page_size=4k
+--source suite/panda/include/feature_panda_redo.inc

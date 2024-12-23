@@ -224,10 +224,10 @@ static bool dd_index_match(const dict_index_t *index, const Index *dd_index) {
 
   ut_ad(p.exists(dd_index_key_strings[DD_INDEX_ROOT]));
   p.get(dd_index_key_strings[DD_INDEX_ROOT], &root);
-  if (root != index->page) {
-    ib::warn(ER_IB_MSG_164)
-        << "Index root in InnoDB is " << index->page << " while index root in"
-        << " global DD is " << root;
+  if (root != index->page_no()) {
+    ib::warn(ER_IB_MSG_164) << "Index root in InnoDB is " << index->page_no()
+                            << " while index root in"
+                            << " global DD is " << root;
     match = false;
   }
 
@@ -239,6 +239,14 @@ static bool dd_index_match(const dict_index_t *index, const Index *dd_index) {
     ib::warn(ER_IB_MSG_165) << "Index transaction id in InnoDB is "
                             << index->trx_id << " while index transaction"
                             << " id in global DD is " << trx_id;
+    match = false;
+  }
+
+  page_type_t page_type = lizard::dd_index_get_page_type(index, p);
+  if (page_type != index->page_type()) {
+    ib::warn(ER_IB_MSG_164) << "Index page type in InnoDB is "
+                            << index->page_type() << " while index page type in"
+                            << " global DD is " << page_type;
     match = false;
   }
 
@@ -951,7 +959,8 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
         table->name.m_name, "GEN_CLUST_INDEX", 0, DICT_CLUSTERED, 0);
     index->n_uniq = 0;
 
-    dberr_t new_err = dict_index_add_to_cache(table, index, index->page, false);
+    dberr_t new_err = dict_index_add_to_cache(table, index, index->root,
+                                              FIL_PAGE_TYPE_UNUSED, false);
     if (new_err != DB_SUCCESS) {
       return (nullptr);
     }
@@ -997,7 +1006,9 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
         table->name.m_name, dd_index->name().c_str(), 0, type, n_fields);
 
     /** Lizard-4.0: Set stored gpp. */
-    lizard::dd_fill_dict_index_format(index_policy, table, index);
+    page_type_t expected_page_type;
+    lizard::dd_fill_dict_index_format(index_policy, table, index,
+                                      &expected_page_type);
 
     index->n_uniq = n_uniq;
 
@@ -1036,7 +1047,13 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
                          prefix_len, is_asc);
     }
 
-    if (dict_index_add_to_cache(table, index, 0, false) != DB_SUCCESS) {
+    /**
+      Lizard:
+      The page_no and the page_type of the root page will later be read from the
+      data dictionary. So it does not matter use PAGE_MARK_NULL for now.
+    */
+    if (dict_index_add_to_cache(table, index, PAGE_MARK_NULL,
+                                expected_page_type, false) != DB_SUCCESS) {
       ut_ad(0);
       return (nullptr);
     }
@@ -1112,10 +1129,12 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
       }
       ut_a(index_policy);
       /** Lizard-4.0: Set stored gpp. */
-      lizard::dd_fill_dict_index_format(*index_policy, table, doc_id_index);
+      page_type_t expected_page_type;
+      lizard::dd_fill_dict_index_format(*index_policy, table, doc_id_index,
+                                        &expected_page_type);
 
-      dberr_t err = dict_index_add_to_cache(table, doc_id_index,
-                                            doc_id_index->page, false);
+      dberr_t err = dict_index_add_to_cache(
+          table, doc_id_index, doc_id_index->root, expected_page_type, false);
       if (err != DB_SUCCESS) {
         return (nullptr);
       }
@@ -1187,6 +1206,7 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
     uint32 root = 0;
     uint32 sid = 0;
     uint64 trx_id = 0;
+    page_type_t expected_page_type;
     dd::Object_id index_space_id = dd_index->tablespace_id();
 
     if (dd_table->tablespace_id() == dict_sys_t::s_dd_dict_space_id) {
@@ -1205,6 +1225,15 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
       return (nullptr);
     }
 
+    if (se_private_data.exists(dd_index_key_strings[DD_INDEX_PAGE_TYPE])) {
+      if (se_private_data.get(dd_index_key_strings[DD_INDEX_PAGE_TYPE],
+                              &expected_page_type)) {
+        return (nullptr);
+      }
+    } else {
+      expected_page_type = lizard::dict_index_legacy_ptype(index);
+    }
+
     if (first_index) {
       ut_ad(table->space == 0);
       table->space = sid;
@@ -1216,7 +1245,7 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
     ut_ad(index->type & DICT_FTS || root != FIL_NULL ||
           dict_table_is_discarded(table));
     ut_ad(id != 0);
-    index->page = root;
+    index->root = {root, expected_page_type};
     index->space = sid;
     index->id = id;
     index->trx_id = trx_id;
@@ -1943,7 +1972,8 @@ bool dd_table_discard_tablespace(THD *thd, const dict_table_t *table,
       ut_ad(index != nullptr);
 
       dd::Properties &p = dd_index->se_private_data();
-      p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page);
+      p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page_no());
+      p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], index->page_type());
       p.set(dd_index_key_strings[DD_TABLE_ID], table->id);
     }
 
@@ -3540,7 +3570,9 @@ static void dd_write_index(dd::Object_id dd_space_id, Index *dd_index,
                            const dict_index_t *index,
                            const lizard::Ha_ddl_policy *ddl_policy) {
   ut_ad(index->id != 0);
-  ut_ad(index->page >= FSP_FIRST_INODE_PAGE_NO);
+  ut_ad(index->page_no() >= FSP_FIRST_INODE_PAGE_NO);
+  ut_ad(index->page_no() != FIL_NULL || index->type & DICT_FTS ||
+        index->table->flags2 & DICT_TF2_DISCARDED);
 
   dd_index->set_tablespace_id(dd_space_id);
 
@@ -3548,10 +3580,11 @@ static void dd_write_index(dd::Object_id dd_space_id, Index *dd_index,
   p.set(dd_index_key_strings[DD_INDEX_ID], index->id);
   p.set(dd_index_key_strings[DD_INDEX_SPACE_ID], index->space);
   p.set(dd_index_key_strings[DD_TABLE_ID], index->table->id);
-  p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page);
+  p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page_no());
   dd_index_set_se_private_for_system_cols(
       dd_index, index->trx_id,
       txn_info_t{index->txn.scn, index->txn.uba, index->txn.gcn});
+  p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], index->page_type());
 
   dd::Properties &options = dd_index->options();
   lizard::dd_write_index_format(&options, index, ddl_policy);
@@ -3892,7 +3925,9 @@ template const dict_index_t *dd_find_index<dd::Partition_index>(
       dict_mem_index_create(table->name.m_name, key.name, 0, type, n_fields);
 
   /** Lizard-4.0: Set stored gpp. */
-  lizard::dd_fill_dict_index_format(index_policy, table, index);
+  page_type_t real_page_type;
+  lizard::dd_fill_dict_index_format(index_policy, table, index,
+                                    &real_page_type);
 
   index->n_uniq = n_uniq;
 
@@ -3911,6 +3946,7 @@ template const dict_index_t *dd_find_index<dd::Partition_index>(
 
     if (field->is_virtual_gcol()) {
       index->type |= DICT_VIRTUAL;
+      ut_ad(real_page_type != FIL_PAGE_INDEX_PANDA);
 
       /* Whether it is a multi-value index */
       if ((field->gcol_info->expr_item &&
@@ -3979,7 +4015,10 @@ template const dict_index_t *dd_find_index<dd::Partition_index>(
 
   index->n_user_defined_cols = key.user_defined_key_parts;
 
-  if (dict_index_add_to_cache(table, index, 0, false) != DB_SUCCESS) {
+  /* TODO: we now change the third param from page_no==0 to page_no==FIL_NULL.
+     Confirm it is ok. */
+  if (dict_index_add_to_cache(table, index, index->root, real_page_type,
+                              false) != DB_SUCCESS) {
     ut_d(ut_error);
     ut_o(return HA_ERR_GENERIC);
   }
@@ -4146,8 +4185,8 @@ inline int dd_fill_dict_index(const dd::Table &dd_table, const TABLE *m_form,
         m_table->name.m_name, "GEN_CLUST_INDEX", 0, DICT_CLUSTERED, 0);
     index->n_uniq = 0;
 
-    dberr_t new_err =
-        dict_index_add_to_cache(m_table, index, index->page, false);
+    dberr_t new_err = dict_index_add_to_cache(m_table, index, index->root,
+                                              FIL_PAGE_TYPE_UNUSED, false);
     if (new_err != DB_SUCCESS) {
       error = HA_ERR_GENERIC;
       goto dd_error;
@@ -4225,10 +4264,13 @@ inline int dd_fill_dict_index(const dd::Table &dd_table, const TABLE *m_form,
         }
         ut_ad(index_policy);
         /** Lizard-4.0: Set stored gpp. */
-        lizard::dd_fill_dict_index_format(*index_policy, m_table, doc_id_index);
+        page_type_t expected_page_type;
+        lizard::dd_fill_dict_index_format(*index_policy, m_table, doc_id_index,
+                                          &expected_page_type);
 
-        dberr_t new_err = dict_index_add_to_cache(m_table, doc_id_index,
-                                                  doc_id_index->page, false);
+        dberr_t new_err =
+            dict_index_add_to_cache(m_table, doc_id_index, doc_id_index->root,
+                                    expected_page_type, false);
         if (new_err != DB_SUCCESS) {
           error = HA_ERR_GENERIC;
           goto dd_error;
@@ -6156,7 +6198,12 @@ dict_table_t *dd_open_table_one(dd::cache::Dictionary_client *client,
     ut_ad(index->type & DICT_FTS || root != FIL_NULL ||
           dict_table_is_discarded(m_table));
     ut_ad(id != 0);
-    index->page = root;
+
+    page_type_t root_page_type =
+        lizard::dd_index_get_page_type(index, se_private_data);
+
+    index->root = {root, root_page_type};
+
     index->space = sid;
     index->id = id;
     index->trx_id = trx_id;
@@ -6407,7 +6454,7 @@ static const rec_t *dd_getnext_system_low(btr_pcur_t *pcur, mtr_t *mtr) {
     pcur->move_to_next_user_rec(mtr);
 
     if (pcur->index()->is_clustered()) {
-      assert_lizard_page_attributes(pcur->get_page(), pcur->index());
+      assert_page_txn_attributes(pcur->get_page(), pcur->index());
     }
 
     rec = pcur->get_rec();
@@ -6975,7 +7022,8 @@ bool dd_process_dd_virtual_columns_rec(mem_heap_t *heap, const rec_t *rec,
 bool dd_process_dd_indexes_rec(mem_heap_t *heap, const rec_t *rec,
                                const dict_index_t **index, MDL_ticket **mdl,
                                dict_table_t **parent, MDL_ticket **parent_mdl,
-                               dict_table_t *dd_indexes, mtr_t *mtr) {
+                               dict_table_t *dd_indexes, mtr_t *mtr,
+                               bool exclude_dd_table) {
   ulint len;
   const byte *field;
   uint32_t index_id;
@@ -7039,7 +7087,9 @@ bool dd_process_dd_indexes_rec(mem_heap_t *heap, const rec_t *rec,
   }
 
   /* Skip mysql.* indexes. */
-  if (space_id == dict_sys->s_dict_space_id) {
+  if ((exclude_dd_table ||
+       DBUG_EVALUATE_IF("skip_dd_table_access_check", false, true)) &&
+      space_id == dict_sys->s_dict_space_id) {
     delete p;
     mtr_commit(mtr);
     return false;

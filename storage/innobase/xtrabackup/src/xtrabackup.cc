@@ -4989,7 +4989,7 @@ static void stat_with_rec(dict_table_t *table, THD *thd,
             "		key vals: %lu, leaf pages: %lu, size pages: %lu\n"
             "	real statistics:\n",
             table->name.m_name, index->name(), (ulong)index->space,
-            (ulong)index->page,
+            (ulong)index->page_no(),
             (ulong)fil_space_get_page_size(index->space, &found).physical(),
             (ulong)n_vals, (ulong)index->stat_n_leaf_pages,
             (ulong)index->stat_index_size);
@@ -6509,7 +6509,7 @@ static bool xb_export_cfg_write_index_fields(
   mach_write_to_4(ptr, index->space);
   ptr += sizeof(uint32_t);
 
-  mach_write_to_4(ptr, index->page);
+  mach_write_to_4(ptr, index->page_no());
   ptr += sizeof(uint32_t);
 
   mach_write_to_4(ptr, index->type);

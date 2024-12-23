@@ -1,0 +1,2 @@
+--let $assert_file = $MYSQLTEST_VARDIR/log/feature_panda_rollback.err
+--source suite/panda/include/feature_panda_rollback.inc

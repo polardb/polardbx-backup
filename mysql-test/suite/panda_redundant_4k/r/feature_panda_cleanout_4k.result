@@ -1,0 +1,387 @@
+#
+# Test panda cleanout.
+#
+SET @base_seq = (SELECT CAST(variable_value AS UNSIGNED) FROM performance_schema.global_status WHERE variable_name = 'Lizard_current_gcn');
+select @@innodb_page_size;
+@@innodb_page_size
+4096
+select @@innodb_default_row_format;
+@@innodb_default_row_format
+redundant
+create table t1 (id int primary key, c1 int, c2 int, unique key(c1), key(c2));
+set global innodb_commit_cleanout_max_rows=0;
+set global innodb_txn_cleanout_disable=1;
+set global innodb_purge_stop_now=ON;
+call dbms_stat.flush_cleanout();
+begin;
+insert into t1 values (1, 10, 100);
+insert into t1 values (2, 20, 200);
+insert into t1 values (3, 30, 300);
+insert into t1 values (4, 40, 400);
+insert into t1 values (5, 50, 500);
+insert into t1 values (6, 60, 600);
+insert into t1 values (7, 70, 700);
+insert into t1 values (8, 80, 800);
+insert into t1 values (9, 90, 900);
+insert into t1 values (10, 100, 1000);
+commit;
+set global innodb_lizard_stat_enabled=on;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+set global innodb_commit_cleanout_max_rows=10;
+set global innodb_txn_cleanout_disable=0;
+
+#### scan cleanout panda records ####
+select c1, id from t1 force index(c1);
+c1	id
+10	1
+20	2
+30	3
+40	4
+50	5
+60	6
+70	7
+80	8
+90	9
+100	10
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select c1, id from t1 force index(c1);
+c1	id
+10	1
+20	2
+30	3
+40	4
+50	5
+60	6
+70	7
+80	8
+90	9
+100	10
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select c1, id from t1 force index(c1);
+c1	id
+10	1
+20	2
+30	3
+40	4
+50	5
+60	6
+70	7
+80	8
+90	9
+100	10
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select c1, id from t1 force index(c1);
+c1	id
+10	1
+20	2
+30	3
+40	4
+50	5
+60	6
+70	7
+80	8
+90	9
+100	10
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	1
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+
+#### no more panda records need to be cleaned out ####
+select c1, id from t1 force index(c1);
+c1	id
+10	1
+20	2
+30	3
+40	4
+50	5
+60	6
+70	7
+80	8
+90	9
+100	10
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+
+#### scan cleanout lizard records ####
+select * from t1 force index(c1);
+id	c1	c2
+1	10	100
+2	20	200
+3	30	300
+4	40	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select * from t1 force index(c1);
+id	c1	c2
+1	10	100
+2	20	200
+3	30	300
+4	40	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select * from t1;
+id	c1	c2
+1	10	100
+2	20	200
+3	30	300
+4	40	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	3
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select * from t1;
+id	c1	c2
+1	10	100
+2	20	200
+3	30	300
+4	40	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	1
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+
+#### no more lizard records need to be cleaned out ####
+select * from t1;
+id	c1	c2
+1	10	100
+2	20	200
+3	30	300
+4	40	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+
+#### commit cleanout lizard / panda records ####
+update t1 set c1 = 0 where id = 1;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	3
+call dbms_stat.flush_cleanout();
+update t1 set c1 = 10 where id = 1;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	3
+call dbms_stat.flush_cleanout();
+update t1 set c2 = 200 where id = 1;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	1
+call dbms_stat.flush_cleanout();
+delete from t1 where id = 1;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	2
+call dbms_stat.flush_cleanout();
+insert into t1 values (1, 10, 100);
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	2
+call dbms_stat.flush_cleanout();
+update t1 set id = 0 where c1=10;
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	3
+call dbms_stat.flush_cleanout();
+
+#### scan cleanout via global query ####
+xa start 'XID(1,1)';
+update t1 set c1 = c1 + 1 where id <= 4;
+xa end 'XID(1,1)';
+xa prepare 'XID(1,1)';
+set innodb_commit_seq =@base_seq + 10;
+xa commit 'XID(1,1)';
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	10
+call dbms_stat.flush_cleanout();
+select id, c1 from t1 as of gcn @base_seq + 11 force index(c1);
+id	c1
+0	11
+2	21
+3	31
+4	41
+5	50
+6	60
+7	70
+8	80
+9	90
+10	100
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	2
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+select * from t1 as of gcn @base_seq + 11 force index(c1);
+id	c1	c2
+0	11	100
+2	21	200
+3	31	300
+4	41	400
+5	50	500
+6	60	600
+7	70	700
+8	80	800
+9	90	900
+10	100	1000
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+
+#### cleanout redo ####
+set global innodb_commit_cleanout_max_rows=0;
+update t1 set id = 500 where c1 = 50;
+SET GLOBAL innodb_log_checkpoint_now = ON;
+SET GLOBAL innodb_cleanout_write_redo = false;
+SET GLOBAL innodb_checkpoint_disabled=1;
+SET global DEBUG='+d,crash_after_panda_cleanout';
+select id, c1 from t1 force index(c1);
+ERROR HY000: Lost connection to MySQL server during query
+SET global DEBUG='-d,crash_after_panda_cleanout';
+set global innodb_lizard_stat_enabled=on;
+SET GLOBAL innodb_cleanout_write_redo = true;
+select id, c1 from t1 force index(c1) where c1 = 50;
+id	c1
+500	50
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+set global innodb_commit_cleanout_max_rows=0;
+update t1 set id = 600 where c1 = 60;
+SET GLOBAL innodb_log_checkpoint_now = ON;
+SET GLOBAL innodb_checkpoint_disabled=1;
+SET global DEBUG='+d,crash_after_panda_cleanout';
+select id, c1 from t1 force index(c1);
+ERROR HY000: Lost connection to MySQL server during query
+SET global DEBUG='-d,crash_after_panda_cleanout';
+set global innodb_lizard_stat_enabled=on;
+select id, c1 from t1 force index(c1) where  c1 = 60;
+id	c1
+600	60
+show status like '%cleanout_txn%';
+Variable_name	Value
+Lizard_scan_cleanout_txn_clean	0
+show status like '%commit_cleanout_c%';
+Variable_name	Value
+Lizard_commit_cleanout_clean	0
+call dbms_stat.flush_cleanout();
+drop table t1;
+set global innodb_commit_cleanout_max_rows=default;
+set global innodb_txn_cleanout_disable=default;
+set global innodb_lizard_stat_enabled=default;
+set global innodb_purge_run_now=on;
+set global innodb_checkpoint_disabled=default;
+SET GLOBAL innodb_cleanout_write_redo = default;

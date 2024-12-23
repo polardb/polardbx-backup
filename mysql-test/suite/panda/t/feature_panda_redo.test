@@ -1,0 +1,2 @@
+--let $extra_args=
+--source suite/panda/include/feature_panda_redo.inc

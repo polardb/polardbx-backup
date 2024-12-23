@@ -1,0 +1,4 @@
+--innodb_buffer_pool_size=1G
+--innodb_redo_log_capacity=2G
+--opt_index_format_panda_enabled=1
+--opt_index_format_gpp_enabled=1

@@ -1,0 +1,2 @@
+--initialize --innodb_page_size=4k
+--innodb_undo_retention=0 --log-error=$MYSQLTEST_VARDIR/log/feature_panda_rollback-4k.err

@@ -1,3 +1,5 @@
+require_debug_server
+
 . inc/common.sh
 
 mysqld_additional_args="--innodb_undo_retention=9000 --innodb_redo_log_capacity=500M --enable_polarx_rpc=0"

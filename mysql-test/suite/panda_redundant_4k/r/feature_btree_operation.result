@@ -1,0 +1,271 @@
+SET GLOBAL innodb_log_checkpoint_now = 1;
+SET GLOBAL innodb_page_cleaner_disabled_debug = 1;
+SET GLOBAL innodb_checkpoint_disabled = 1;
+create table t1 (c1 int primary key, c2 int, c3 varchar(250), unique key(c2,c3)) character set = latin1;
+#
+# First page contains 10 records like:
+# 10005, 5
+# 10015, 15
+# ...
+# 10095, 95
+#
+# The other page contains 20 records like:
+# 10105, 105
+# 10115, 115
+# ...
+# 10295, 295
+#
+CREATE PROCEDURE FillData(IN in_count INT)
+BEGIN
+DECLARE counter INT DEFAULT 1;
+WHILE counter <= in_count DO
+SET @c1 = 5 + (counter - 1) * 10;
+SET @c2 = 10005 + (counter - 1) * 10;
+INSERT INTO t1 (c1, c2, c3)
+VALUES (@c1, @c2, REPEAT('p', 170));
+SET counter = counter + 1;
+END WHILE;
+END$$
+CREATE VIEW data_lock_view AS
+SELECT
+SUBSTRING_INDEX(SUBSTRING_INDEX(ENGINE_LOCK_ID, ':', 2), ':', -1) AS space_id,
+SUBSTRING_INDEX(SUBSTRING_INDEX(ENGINE_LOCK_ID, ':', 3), ':', -1) AS page_no,
+SUBSTRING_INDEX(SUBSTRING_INDEX(ENGINE_LOCK_ID, ':', 4), ':', -1) AS heap_no,
+SUBSTRING_INDEX(lock_data, ',', 1) AS c2,
+TRIM(BOTH '"' FROM SUBSTRING_INDEX(lock_data, ',', -1)) AS c1
+FROM
+performance_schema.data_locks
+WHERE
+LOCK_TYPE = 'record'
+    AND OBJECT_NAME = 't1'
+    AND INDEX_NAME = 'c2'
+    AND LOCK_DATA NOT LIKE '%pseudo-record%';
+#####################
+# test: B-Tree Split
+####################
+call FillData(16);
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+6	5	2	10005	 5
+6	5	3	10015	 15
+6	5	4	10025	 25
+6	5	5	10035	 35
+6	5	6	10045	 45
+6	5	7	10055	 55
+6	5	8	10065	 65
+6	5	9	10075	 75
+6	5	10	10085	 85
+6	5	11	10095	 95
+6	5	12	10105	 105
+6	5	13	10115	 115
+6	5	14	10125	 125
+6	5	15	10135	 135
+6	5	16	10145	 145
+6	5	17	10155	 155
+# Split from the mid point
+insert into t1 values (305, 10305, repeat('p', 170));
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+6	8	2	10005	 5
+6	8	3	10015	 15
+6	8	4	10025	 25
+6	8	5	10035	 35
+6	8	6	10045	 45
+6	8	7	10055	 55
+6	8	8	10065	 65
+6	8	9	10075	 75
+6	9	2	10085	 85
+6	9	3	10095	 95
+6	9	4	10105	 105
+6	9	5	10115	 115
+6	9	6	10125	 125
+6	9	7	10135	 135
+6	9	8	10145	 145
+6	9	9	10155	 155
+6	9	10	10305	 305
+truncate table t1;
+#####################
+# test: B-Tree Merge
+####################
+call FillData(21);
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+7	8	2	10005	 5
+7	8	3	10015	 15
+7	8	4	10025	 25
+7	8	5	10035	 35
+7	8	6	10045	 45
+7	8	7	10055	 55
+7	8	8	10065	 65
+7	8	9	10075	 75
+7	9	2	10085	 85
+7	9	3	10095	 95
+7	9	4	10105	 105
+7	9	5	10115	 115
+7	9	6	10125	 125
+7	9	7	10135	 135
+7	9	8	10145	 145
+7	9	9	10155	 155
+7	9	10	10165	 165
+7	9	11	10175	 175
+7	9	12	10185	 185
+7	9	13	10195	 195
+7	9	14	10205	 205
+delete from t1 where c2 >= 10085 and c2 <= 10205;
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+7	5	2	10005	 5
+7	5	3	10015	 15
+7	5	4	10025	 25
+7	5	5	10035	 35
+7	5	6	10045	 45
+7	5	7	10055	 55
+7	5	8	10065	 65
+7	5	9	10075	 75
+truncate table t1;
+#####################
+# test: Delete the leftmost record of a leaf
+####################
+call FillData(30);
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+8	8	2	10005	 5
+8	8	3	10015	 15
+8	8	4	10025	 25
+8	8	5	10035	 35
+8	8	6	10045	 45
+8	8	7	10055	 55
+8	8	8	10065	 65
+8	8	9	10075	 75
+8	9	2	10085	 85
+8	9	3	10095	 95
+8	9	4	10105	 105
+8	9	5	10115	 115
+8	9	6	10125	 125
+8	9	7	10135	 135
+8	9	8	10145	 145
+8	9	9	10155	 155
+8	9	10	10165	 165
+8	9	11	10175	 175
+8	9	12	10185	 185
+8	9	13	10195	 195
+8	9	14	10205	 205
+8	9	15	10215	 215
+8	9	16	10225	 225
+8	9	17	10235	 235
+8	11	2	10245	 245
+8	11	3	10255	 255
+8	11	4	10265	 265
+8	11	5	10275	 275
+8	11	6	10285	 285
+8	11	7	10295	 295
+delete from t1 where c2 = 10085;
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+8	8	2	10005	 5
+8	8	3	10015	 15
+8	8	4	10025	 25
+8	8	5	10035	 35
+8	8	6	10045	 45
+8	8	7	10055	 55
+8	8	8	10065	 65
+8	8	9	10075	 75
+8	9	3	10095	 95
+8	9	4	10105	 105
+8	9	5	10115	 115
+8	9	6	10125	 125
+8	9	7	10135	 135
+8	9	8	10145	 145
+8	9	9	10155	 155
+8	9	10	10165	 165
+8	9	11	10175	 175
+8	9	12	10185	 185
+8	9	13	10195	 195
+8	9	14	10205	 205
+8	9	15	10215	 215
+8	9	16	10225	 225
+8	9	17	10235	 235
+8	11	2	10245	 245
+8	11	3	10255	 255
+8	11	4	10265	 265
+8	11	5	10275	 275
+8	11	6	10285	 285
+8	11	7	10295	 295
+truncate table t1;
+#####################
+# test: Delete the leftmost record of the Tree
+####################
+call FillData(30);
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+9	8	2	10005	 5
+9	8	3	10015	 15
+9	8	4	10025	 25
+9	8	5	10035	 35
+9	8	6	10045	 45
+9	8	7	10055	 55
+9	8	8	10065	 65
+9	8	9	10075	 75
+9	9	2	10085	 85
+9	9	3	10095	 95
+9	9	4	10105	 105
+9	9	5	10115	 115
+9	9	6	10125	 125
+9	9	7	10135	 135
+9	9	8	10145	 145
+9	9	9	10155	 155
+9	9	10	10165	 165
+9	9	11	10175	 175
+9	9	12	10185	 185
+9	9	13	10195	 195
+9	9	14	10205	 205
+9	9	15	10215	 215
+9	9	16	10225	 225
+9	9	17	10235	 235
+9	11	2	10245	 245
+9	11	3	10255	 255
+9	11	4	10265	 265
+9	11	5	10275	 275
+9	11	6	10285	 285
+9	11	7	10295	 295
+delete from t1 where c2 = 10005;
+select * from data_lock_view;
+space_id	page_no	heap_no	c2	c1
+9	8	3	10015	 15
+9	8	4	10025	 25
+9	8	5	10035	 35
+9	8	6	10045	 45
+9	8	7	10055	 55
+9	8	8	10065	 65
+9	8	9	10075	 75
+9	9	2	10085	 85
+9	9	3	10095	 95
+9	9	4	10105	 105
+9	9	5	10115	 115
+9	9	6	10125	 125
+9	9	7	10135	 135
+9	9	8	10145	 145
+9	9	9	10155	 155
+9	9	10	10165	 165
+9	9	11	10175	 175
+9	9	12	10185	 185
+9	9	13	10195	 195
+9	9	14	10205	 205
+9	9	15	10215	 215
+9	9	16	10225	 225
+9	9	17	10235	 235
+9	11	2	10245	 245
+9	11	3	10255	 255
+9	11	4	10265	 265
+9	11	5	10275	 275
+9	11	6	10285	 285
+9	11	7	10295	 295
+truncate table t1;
+####################
+# Cleanup
+####################
+DROP VIEW data_lock_view;
+DROP PROCEDURE FillData;
+DROP TABLE t1;
+SET GLOBAL innodb_page_cleaner_disabled_debug = 0;
+SET GLOBAL innodb_checkpoint_disabled = 0;

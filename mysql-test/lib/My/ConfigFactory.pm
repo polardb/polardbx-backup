@@ -327,6 +327,8 @@ my @mysqld_rules = (
   { 'tmpdir'                                       => \&fix_tmpdir },
   { 'loose-sha256_password_auto_generate_rsa_keys' => "0" },
   { 'loose-caching_sha2_password_auto_generate_rsa_keys' => "0" },
+  { 'opt_index_format_panda_enabled' => "1" },
+  { 'innodb_inject_stress_test_for_panda' => "1" },
 
   { '#mtr_basedir' => sub { return shift->{ARGS}->{basedir}; }
   },

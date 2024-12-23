@@ -1,0 +1,103 @@
+create table t1 (id int primary key, c1 int, c2 int, unique key(c1), key(c2));
+set global innodb_purge_stop_now=ON;
+insert into t1 values (1, 10, 100);
+'T1'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+1	10	100
+'T2'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+1	10	100
+update t1 set c1 = 20 where id = 1;
+'T3'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+1	20	100
+update t1 set c1 = 10 where id = 1;
+'T4'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+1	10	100
+update t1 set c2 = 200 where id = 1;
+'T5'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+1	10	200
+delete from t1 where id = 1;
+'T6'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+insert into t1 values (2, 10, 100);
+'T7'
+SET AUTOCOMMIT=0;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+BEGIN;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+2	10	100
+update t1 set id = 0 where c1=10;
+SELECT * FROM t1 force index(c1);
+id	c1	c2
+0	10	100
+
+'T1'
+select id,c1 from t1 force index(c1);
+id	c1
+0	10
+commit;
+
+'T2'
+select id,c1 from t1 force index(c1);
+id	c1
+1	10
+commit;
+
+'T3'
+select id,c1 from t1 force index(c1);
+id	c1
+1	20
+commit;
+
+'T4'
+select id,c1 from t1 force index(c1);
+id	c1
+1	10
+commit;
+
+'T5'
+select id,c1 from t1 force index(c1);
+id	c1
+1	10
+commit;
+
+'T6'
+select id,c1 from t1 force index(c1);
+id	c1
+commit;
+
+'T7'
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+commit;
+drop table t1;
+set global innodb_purge_run_now = ON;

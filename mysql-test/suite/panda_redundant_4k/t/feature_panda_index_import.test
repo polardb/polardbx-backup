@@ -1,0 +1,3 @@
+--let OLD_V7_DATA=import_v7_redundant_4k
+--let PADTYPE=varchar(500)
+--source suite/panda/include/feature_panda_index_import.inc

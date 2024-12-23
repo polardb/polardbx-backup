@@ -1,0 +1,145 @@
+CREATE PROCEDURE populate_t1()
+BEGIN
+DECLARE i int DEFAULT 1;
+START TRANSACTION;
+WHILE (i <= 10000) DO
+INSERT INTO t1 VALUES (i, i, i, repeat('a', 500));
+SET i = i + 1;
+END WHILE;
+COMMIT;
+END|
+create table dummy_table (id int primary key);
+insert into dummy_table values (1);
+#####################################
+# Test: Normal Table
+#####################################
+CREATE TABLE t1 (
+c1 int NOT NULL,
+c2 int NOT NULL,
+c3 int NOT NULL,
+pad varchar(500),
+primary key (c1),
+unique key (c2),
+unique key (c3, pad)
+) character set latin1;
+CALL populate_t1();
+checksum table t1;
+Table	Checksum
+test.t1	3971273835
+set session transaction_isolation = 'repeatable-read';
+begin;
+select * from dummy_table;
+id
+1
+flush table t1 for export;
+unlock tables;
+drop table t1;
+CREATE TABLE t1 (
+c1 int NOT NULL,
+c2 int NOT NULL,
+c3 int NOT NULL,
+pad varchar(500),
+primary key (c1),
+unique key (c2)
+) character set latin1;
+alter table t1 discard tablespace;
+SET opt_index_format_panda_enabled=off;
+CREATE UNIQUE INDEX c3 ON t1(c3, pad);
+alter table t1 import tablespace;
+ERROR HY000: Schema mismatch (Index field count 4 doesn't match tablespace metadata file value 8)
+alter table t1 drop index c3;
+Warnings:
+Warning	1814	InnoDB: Tablespace has been discarded for table 't1'
+SET opt_index_format_panda_enabled=on;
+CREATE UNIQUE INDEX c3 ON t1(c3, pad);
+alter table t1 import tablespace;
+checksum table t1;
+Table	Checksum
+test.t1	3971273835
+select c2 from t1 where c2 = 1;
+ERROR HY000: Table definition has changed, please retry transaction
+commit;
+drop table t1;
+#####################################
+# Test: Common ways to expand capacity through partition tables
+#####################################
+CREATE TABLE t1 (
+c1 int NOT NULL,
+c2 int NOT NULL,
+c3 int NOT NULL,
+pad varchar(500),
+unique key (c1),
+unique key (c1, pad)
+) ENGINE=InnoDB AUTO_INCREMENT=0 character set latin1
+PARTITION BY RANGE(c1) (
+PARTITION p0 VALUES LESS THAN (5000),
+PARTITION p1 VALUES LESS THAN (8000),
+PARTITION p2 VALUES LESS THAN (20000)
+);
+CALL populate_t1();
+select sum(c1) from t1 where c1 < 5000;
+sum(c1)
+12497500
+set session transaction_isolation = 'repeatable-read';
+begin;
+select * from dummy_table;
+id
+1
+FLUSH TABLE t1 FOR EXPORT;
+unlock tables;
+drop table t1;
+CREATE TABLE t1 (
+c1 int NOT NULL,
+c2 int NOT NULL,
+c3 int NOT NULL,
+pad varchar(500),
+unique key (c1)
+) ENGINE=InnoDB AUTO_INCREMENT=0 character set latin1;
+alter table t1 discard tablespace;
+SET opt_index_format_panda_enabled=off;
+CREATE UNIQUE INDEX c1_2 ON t1(c1, pad);
+alter table t1 import tablespace;
+ERROR HY000: Schema mismatch (Index field count 3 doesn't match tablespace metadata file value 7)
+alter table t1 drop index c1_2;
+Warnings:
+Warning	1814	InnoDB: Tablespace has been discarded for table 't1'
+SET opt_index_format_panda_enabled=on;
+CREATE UNIQUE INDEX c1_2 ON t1(c1, pad);
+alter table t1 import tablespace;
+select sum(c1) from t1;
+sum(c1)
+12497500
+set session transaction_isolation = 'repeatable-read';
+select c1 from t1 where c1 = 100;
+ERROR HY000: Table definition has changed, please retry transaction
+commit;
+drop table t1;
+#####################################
+# Test: Import from old version
+#####################################
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (
+c1 int NOT NULL,
+c2 int NOT NULL,
+c3 int NOT NULL,
+pad varchar(500),
+primary key (c1),
+unique key (c2)
+) character set latin1;
+alter table t1 discard tablespace;
+SET opt_index_format_panda_enabled=on;
+CREATE UNIQUE INDEX c3 ON t1(c3, pad);
+alter table t1 import tablespace;
+ERROR HY000: Schema mismatch (Index field count 8 doesn't match tablespace metadata file value 4)
+alter table t1 drop index c3;
+Warnings:
+Warning	1814	InnoDB: Tablespace has been discarded for table 't1'
+SET opt_index_format_panda_enabled=off;
+CREATE UNIQUE INDEX c3 ON t1(c3, pad);
+alter table t1 import tablespace;
+checksum table t1;
+Table	Checksum
+test.t1	3971273835
+drop table t1;
+drop table dummy_table;
+DROP PROCEDURE populate_t1;

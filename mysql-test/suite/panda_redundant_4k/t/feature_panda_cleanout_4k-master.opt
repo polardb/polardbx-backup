@@ -1,0 +1,1 @@
+--initialize --innodb_page_size=4k --innodb_inject_stress_test_for_panda=false

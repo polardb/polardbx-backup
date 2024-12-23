@@ -1,0 +1,791 @@
+####### row log ###########
+# Scenarios in row_log_apply_op_low()
+# ------------------------ Normal Unique Index ------------------------------
+# |-------------------------------------------------------------------------|
+# |        cursor\op              |        insert      |       delete       |
+# |-------------------------------|--------------------|--------------------|
+# | 1.low=uk  | contains null     |  Normal insert     |                    |
+# |  rec!=inf |-------------------|--------------------|  Ignored           |
+# |    up<uk  | not contains null |  Duplicate insert  |                    |
+# |-------------------------------|--------------------|--------------------|
+# | 2. low=uk+pk                  |                    |                    |
+# |    rec!=inf                   |  Ignored           |  Normal delete     |
+# |    up<uk                      |                    |                    |
+# |-------------------------------|--------------------|--------------------|
+# | 3. low>=uk,rec=inf            |                    |                    |
+# |-------------------------------|                    |                    |
+# | 4. low<uk,up<uk               |  Normal insert     |                    |
+# |-------------------------------|                    |  Ignored           |
+# | 5.        | contains null     |                    |                    |
+# | low<uk    |-------------------|--------------------|                    |
+# | up>=uk    | not contains null |  Duplicate insert  |                    |
+# |-------------------------------------------------------------------------|
+#
+# Note:
+# (1) Why we can and should ignore delete row log in some scenario? 
+# - CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+# - INSERT INTO t1 VALUES (1,1,1);
+# - 
+# - Session 1:                                     Session 2:
+# - ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+# -                                                INSERT INTO t1 VALUES (2,1,2); 
+# -                                                /* Insert pk succeed, insert uk1 duplicate. 
+# -                                                   When rollback, write a delete row log for uk2. */
+# - /*DDL Done*/
+#
+# (2) Why we can and should ignore insert row log in some scenario? 
+# - CREATE TABLE t1 (id int PRIMARY KEY, c1 int, c2 int, UNIQUE KEY uk1(c1));
+# - INSERT INTO t1 VALUES (1,1,1);
+# - INSERT INTO t1 VALUES (2,2,2);
+# - 
+# - Session 1:                                     Session 2:
+# - ALTER TABLE t1 ADD UNIQUE KEY uk2(c2);
+# -                                                UPDATE t1 SET id = 2 WHERE id = 1;
+# -                                                /* Delete+insert in PK，delete succeed but insert failed,
+# -                                                   when rollback, write a row_log (insert uk=1,pk=1) */
+# - /*DDL Done */
+#
+# (3) Be cautious of (low>=uk, rec=inf) and (up>=uk, next_rec=sup)
+# When optimistically deleting the first record on a leaf node, the upper-level nodes
+# are not updated accordingly. As a result, the first record on the leaf node may not 
+# be consistent with the records in the upper-level nodes. So if the cursor positioned
+# at (low>=uk, rec=inf) or (up>=uk, next_rec=sup), it doesn't always mean uk is duplicate
+# in leaf nodes, possibly caused by outdated info in upper-level nodes.
+#
+# Especially for Scenario 5, if next_rec == sup, we can't tell whether it is real duplicate
+# condition or just a misunderstanding caused by inconsistency between branch and
+# leaf nodes. 
+# Real duplicate condition: Assume the first record on the leaf node is (1, 10), and the insert row log is (1,9).
+# The cursor in normal unique index will be positioned at the last record of the prev leaf page,
+# up_match=uk, and the actual result is duplicate error.
+# Misunderstanding caused by inconsistency: Assume the first record on the leaf node is (2, 20), 
+# the node_ptr of the upper branch node is (1,10), and the insert row log is (1,9). The cursor will 
+# be positioned at the last record of the prev leaf page, up_match=uk, and the actual result is not duplicate. 
+# We can't distinguish between two cases above, so we have no choice but to tolerance the duplicate error.
+#
+# ----------------------------- Panda Index ---------------------------------
+# |-------------------------------------------------------------------------|
+# |        cursor\op              |        insert      |       delete       |
+# |-------------------------------|--------------------|--------------------|
+# | 1.low=uk  | contains null     |  Normal insert     |                    |
+# |  rec!=inf |-------------------|--------------------|  Normal delete     |
+# |    up<uk  | not contains null |  Duplicate insert  |                    |
+# |-------------------------------|--------------------|--------------------|
+# | 2. low=uk+pk                  |                    |                    |
+# |    rec!=inf                   |  Impossible!!!     |                    |
+# |    up<uk                      |                    |                    |
+# |-------------------------------|--------------------|                    |
+# | 3. low>=uk,rec=inf            |                    |                    |
+# |-------------------------------|                    |  Impossible!!!     |
+# | 4. low<uk,up<uk               |  Normal insert     |                    |
+# |-------------------------------|                    |                    |
+# | 5.        | contains null     |                    |                    |
+# | low<uk    |-------------------|--------------------|                    |
+# | up>=uk    | not contains null |  Impossible!!!     |                    |
+# |-------------------------------------------------------------------------|
+# Note:
+# (1) No need to consider low=uk+pk
+# The significant difference between normal unique index and panda index
+# in row_log_apply_op_low is that normal unique index searches entry by uk+pk,
+# while panda index searches entry only by uk. So apparently panda index will
+# never reach Scenario 2(low=uk+pk,low!=inf,up<uk)
+# (2) No chance to ignore row log
+# Another significant difference between normal unique index and panda index
+# is that panda index reports its own undo logs, and process its own undo logs when
+# rollback, even when it is being created and producing row logs.
+# In normal uk, we have introduced why we can and should ignore delete row log in
+# some scenario. Because of its independent undo logs, it is impossible to produce
+# unnecessary row log like normal unique index. So we can guarantee that
+# there is no chance to ignore row log.
+# (3) (low<uk, up>=uk, not contains null) for insert is impossible
+# Panda Index searches b-tree only by uk if the entry does not have nullable field,
+# so we will never reach the two Scenario 5 cases mentioned above.
+
+
+--source include/have_debug.inc
+connect (con1,localhost,root,,);
+connect (con2,localhost,root,,);
+--let $assert_file = $MYSQLTEST_VARDIR/log/feature_panda_row_log-4k.err
+--let $num_insert_row_log_apply=0
+--let $num_delete_row_log_apply=0
+
+select @@innodb_page_size;
+select @@innodb_default_row_format;
+# create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+DELIMITER |;
+
+CREATE PROCEDURE InsertIncrementData(IN num INT)
+BEGIN
+    DECLARE current_id INT DEFAULT 0;
+    DECLARE current_k VARCHAR(100);
+
+    WHILE current_id <= num * 2 DO
+        SET current_k = LPAD(current_id, 100, '0');
+        INSERT INTO t2 (id, k) VALUES (current_id, current_k);
+        SET current_id = current_id + 2;
+    END WHILE;
+END |
+
+DELIMITER ;|
+
+--echo ###########################################################
+--echo # (1. low=uk,rec!=inf,up<uk | contains null) + (insert)  ==  Normal insert
+connection default;
+create table t1 (id int primary key, c1 int, c2 int);
+insert into t1 values (1,1,null), (3,3,null);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+--send ALTER TABLE t1 ADD unique key (c1,c2), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 1, null);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1,c2 from t1 force index(c1);
+drop table t1;
+
+--echo ###########################################################
+--echo # (1. low=uk,rec!=inf,up<uk | not contains null) + (insert)  ==  Duplicate insert
+connection default;
+create table t1 (id int primary key, c1 int);
+insert into t1 values (1, 10),(10,100);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+--send ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select id,c1 from t1 force index(primary);
+drop table t1;
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=1,up_match=0, rec==user_rec, next_rec==user_rec
+--let $assert_select = [UK DDL Duplicate] .* panda index, low_match=1, up_match=0, .* cursor_rec is user rec, next rec is user rec
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--echo ###########################################################
+--echo # (2. low=uk+pk,rec!=inf,up<uk) + (insert)  ==  Ignore current insert row_log
+--echo # Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+### Normal UK
+connection default;
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int PRIMARY KEY, c1 int, c2 int, UNIQUE KEY uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+INSERT INTO t1 VALUES (2,2,2);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+UPDATE t1 SET id=2 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug = "-d,ib_create_index";
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a insert row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: insert locked index
+--let $num_insert_row_log_apply= `SELECT $num_insert_row_log_apply+1`
+--let $assert_count = $num_insert_row_log_apply
+--source include/assert_grep.inc
+
+### Panda Index
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int PRIMARY KEY, c1 int, c2 int, UNIQUE KEY uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+INSERT INTO t1 VALUES (2,2,2);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+UPDATE t1 SET id=2 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug = "-d,ib_create_index";
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check no insert row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: insert locked index
+--let $assert_count = $num_insert_row_log_apply
+--source include/assert_grep.inc
+
+--echo ###########################################################
+--echo # (3, low>=uk,rec=inf) + (insert)  ==  Normal insert
+# Normal UK (To confirm testcase reaches the path we want, set debug row_log_apply_skip_inf_check)
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL DEBUG="+d,row_log_apply_skip_inf_check";
+set opt_index_format_panda_enabled=off;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=66 in online uk is the first row in a leaf page.
+delete from t2 where id=66;
+insert into t2 values (67, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+drop table t2;
+SET GLOBAL DEBUG="-d,row_log_apply_skip_inf_check";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=1,up_match=0, rec==infimum, next_rec==user_rec
+--let $assert_select = [UK DDL Duplicate] .* normal uk, low_match=1, up_match=0, .* cursor_rec is infimum rec, next rec is user rec
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+# Normal UK (don't set debug row_log_apply_skip_inf_check, and create UK PASS)
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=off;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=66 in online uk is the first row in a leaf page.
+delete from t2 where id=66;
+insert into t2 values (67, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+select sum(id) from t2 force index(k);
+select sum(k) from t2 force index(k);
+drop table t2;
+
+# Panda Index (To confirm testcase reaches the path we want, set debug row_log_apply_skip_inf_check)
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL DEBUG="+d,row_log_apply_skip_inf_check";
+set opt_index_format_panda_enabled=1;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=50 in online uk is the first row in a leaf page.
+delete from t2 where id=50;
+insert into t2 values (51, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+drop table t2;
+SET GLOBAL DEBUG="-d,row_log_apply_skip_inf_check";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=1,up_match=0, rec==infimum, next_rec==user_rec
+--let $assert_select = [UK DDL Duplicate] .* panda index, low_match=1, up_match=0, .* cursor_rec is infimum rec, next rec is user rec
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+# Panda Index (don't set debug row_log_apply_skip_inf_check, and create UK PASS)
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=1;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=50 in online uk is the first row in a leaf page.
+delete from t2 where id=50;
+insert into t2 values (51, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+select sum(id) from t2 force index(k);
+select sum(k) from t2 force index(k);
+drop table t2;
+
+
+--echo ###########################################################
+--echo # (4. low<uk,up<uk) + (insert)  ==  Normal insert
+# init (1, 10 )
+# 1. add uk
+# 2. insert (2, 20)
+# 3. apply row log successfully
+connection default;
+create table t1 (id int primary key, c1 int);
+insert into t1 values (1, 10);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+--send ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (2, 20);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+
+select id,c1 from t1 force index(primary);
+select id,c1 from t1 force index(c1);
+drop table t1;
+
+--echo ###########################################################
+--echo # (5. low<uk,up=uk | contains null) + (insert)  ==  Normal insert
+connection default;
+create table t1 (id int primary key, c1 int, c2 int);
+insert into t1 values (1,1,null);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+--send ALTER TABLE t1 ADD unique key (c1,c2), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 1, null);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1,c2 from t1 force index(c1);
+drop table t1;
+
+--echo ###########################################################
+--echo # (5. low<uk,up=uk | not contains null) + (insert)  ==  Duplicate insert (Normal UK)
+--echo # For Panda Index, it searches entry only by uk, so it can't reach (5. low<uk,up=uk | not contains null)
+--echo # in the same testcase, but (1. low=uk,rec!=inf,up<uk | not contains null)
+#### Normal UK
+connection default;
+create table t1 (id int primary key, c1 int);
+SET GLOBAL innodb_limit_optimistic_insert_debug=3;
+insert into t1 values (-10,-100),(-9,-90),(-8,-80),(-7,-70),(-6,-60),(-5,-50),(-4,-40),(10,100),(11,110),(12,120);
+insert into t1 values (1, 10);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=off;
+--send ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select id,c1 from t1 force index(primary);
+drop table t1;
+SET GLOBAL innodb_limit_optimistic_insert_debug=0;
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=0,up_match=1, rec==user_rec, next_rec==user_rec
+--let $assert_select = [UK DDL Duplicate] .* normal uk, low_match=0, up_match=1, .* cursor_rec is user rec, next rec is user rec
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+#### Panda Index
+connection default;
+create table t1 (id int primary key, c1 int);
+SET GLOBAL innodb_limit_optimistic_insert_debug=3;
+insert into t1 values (-10,-100),(-9,-90),(-8,-80),(-7,-70),(-6,-60),(-5,-50),(-4,-40),(10,100),(11,110),(12,120);
+insert into t1 values (1, 10);
+
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET opt_index_format_panda_enabled=on;
+--send ALTER TABLE t1 ADD unique key (c1), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+insert into t1 values (0, 10);
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select id,c1 from t1 force index(primary);
+drop table t1;
+SET GLOBAL innodb_limit_optimistic_insert_debug=0;
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=1,up_match=0, rec==user_rec, next_rec==user_rec
+--let $assert_select = [UK DDL Duplicate] .* panda index, low_match=1, up_match=0, .* cursor_rec is user rec, next rec is user rec
+--let $assert_count = 2
+--source include/assert_grep.inc
+
+--echo ###########################################################
+--echo # Special case for (5. low<uk,up=uk | not contains null) + (insert)
+--echo # which is (low<uk,up=uk, next_rec=supremum | not contains null), caused by optimistically delete the first record of the leaf nodes.
+--echo # This special case is not duplicate for real, but we can't tell whether it is real duplicate
+--echo # condition or just a misunderstanding caused by inconsistency between branch and leaf nodes. 
+--echo # 
+--echo # Panda Index searches b-tree only by uk if the entry does not have nullable field,
+--echo # so it will never reach the special case. 
+
+# Normal UK
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=off;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=66 in online uk is the first row in a leaf page.
+delete from t2 where id=66;
+insert into t2 values (65, LPAD(66,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--error ER_DUP_ENTRY
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+drop table t2;
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check the low_match=0,up_match=1, rec==user_rec, next_rec==supremum rec
+--let $assert_select = [UK DDL Duplicate] .* normal uk, low_match=0, up_match=1, .* cursor_rec is user rec, next rec is supremum rec
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+# Panda Index
+connection default;
+drop table if exists t2;
+create table t2 (id int primary key, k varchar(100), unique key k_1 (k));
+CALL InsertIncrementData(100);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+set opt_index_format_panda_enabled=1;
+--send ALTER TABLE t2 ADD unique key (k), ALGORITHM=INPLACE, LOCK=NONE
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+# id=50 in online uk is the first row in a leaf page.
+delete from t2 where id=50;
+insert into t2 values (49, LPAD(50,100,'0'));
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select sum(id) from t2 force index(primary);
+select sum(k) from t2 force index(primary);
+select sum(id) from t2 force index(k_1);
+select sum(k) from t2 force index(k_1);
+select sum(id) from t2 force index(k);
+select sum(k) from t2 force index(k);
+drop table t2;
+
+--echo ###########################################################
+--echo # (1. low=uk,rec!=inf,up<uk ) + (delete)  == Normal delete (Panda Index)
+--echo # (2. low=uk+pk,rec!=inf,up<uk ) + (delete)  == Normal delete (Normal UK)
+connection default;
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int);
+INSERT INTO t1 VALUES (1,1);
+INSERT INTO t1 VALUES (2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+--send ALTER TABLE t1 ADD UNIQUE KEY uk1(c1)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+DELETE FROM t1 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+drop table t1;
+
+connection default;
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int);
+INSERT INTO t1 VALUES (1,1);
+INSERT INTO t1 VALUES (2,2);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+--send ALTER TABLE t1 ADD UNIQUE KEY uk1(c1)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+DELETE FROM t1 WHERE id = 1;
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+drop table t1;
+
+
+--echo ###########################################################
+--echo # (1. low=uk,rec=inf,up<uk ) + (delete)  ==  Ignore current delete row_log (Normal UK)
+--echo # Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+# Normal UK
+connection default;
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (2,1,1); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $num_delete_row_log_apply= `SELECT $num_delete_row_log_apply+1`
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+# Panda Index
+connection default;
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (2,1,1); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+
+--echo ###########################################################
+--echo # (4. low<uk,up<uk) + (delete)  ==  Ignore current delete row_log (Normal UK)
+--echo # Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+# Normal UK
+connection default;
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (2,1,2); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $num_delete_row_log_apply= `SELECT $num_delete_row_log_apply+1`
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+# Panda Index
+connection default;
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (2,1,2); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check no delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+--echo ###########################################################
+--echo # (5. low<uk,up=uk) + (delete)  ==  Ignore current delete row_log (Normal UK)
+--echo # Panda indexes will never hit this scenario, because the row logs of a panda index are driven by itself
+# Normal UK
+connection default;
+SET opt_index_format_panda_enabled=off;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (0,1,1); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $num_delete_row_log_apply= `SELECT $num_delete_row_log_apply+1`
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+# Panda Index
+connection default;
+SET opt_index_format_panda_enabled=on;
+CREATE TABLE t1 (id int primary key, c1 int, c2 int, unique key uk1(c1));
+INSERT INTO t1 VALUES (1,1,1);
+SET DEBUG_SYNC = 'RESET';
+SET DEBUG_SYNC = 'before_ddl_par_scan SIGNAL s1 WAIT_FOR s2';
+SET GLOBAL debug="+d,ib_create_index";
+--send ALTER TABLE t1 ADD UNIQUE KEY uk2(c2)
+
+connection con1;
+SET DEBUG_SYNC = 'now WAIT_FOR s1';
+--error ER_DUP_ENTRY
+INSERT INTO t1 VALUES (0,1,1); 
+SET DEBUG_SYNC = 'now SIGNAL s2';
+
+connection default;
+--reap
+select id,c1,c2 from t1 force index(primary);
+select id,c1 from t1 force index(uk1);
+select id,c2 from t1 force index(uk2);
+drop table t1;
+SET GLOBAL debug="-d,ib_create_index";
+--let $assert_only_after = CURRENT_TEST: lizard.feature_panda_row_log_4k
+--let $assert_text= Check a delete row log has been apply
+--let $assert_select =row_log_apply: ib_create_index: delete locked index
+--let $assert_count = $num_delete_row_log_apply
+--source include/assert_grep.inc
+
+
+#Cleanup
+connection default;
+--source suite/innodb/include/force_purge.inc
+SET opt_index_format_panda_enabled=off;
+DROP PROCEDURE InsertIncrementData;
+disconnect con1;
+disconnect con2;

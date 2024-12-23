@@ -1,0 +1,699 @@
+create table t1 (id int primary key, c1 int, c2 int,c3 int DEFAULT NULL, unique key(c1), key(c2), unique key(c3));
+set global innodb_purge_stop_now=ON;
+######################### insert and rollback ####################################
+#
+# insert and rollback
+delete from t1;
+begin;
+insert into t1(id,c1,c2) values (1, 1, 100);
+insert into t1(id,c1,c2) values (2, NULL, 100);
+insert into t1(id,c1,c2) values (3, 3, 100);
+insert into t1(id,c1,c2) values (4, NULL, 100);
+insert into t1(id,c1,c2) values (5, 5, 100);
+insert into t1(id,c1,c2) values (6, NULL, 100);
+insert into t1(id,c1,c2) values (7, 7, 100);
+insert into t1(id,c1,c2) values (8, NULL, 100);
+insert into t1(id,c1,c2) values (9, 9, 100);
+rollback;
+insert into t1(id,c1,c2) values(1,NULL,100);
+insert into t1(id,c1,c2) values(2,2,100);
+select id,c1 from t1 force index(c1);
+id	c1
+1	NULL
+2	2
+#
+# insert and rollback (caused by failure of reporting undo)
+delete from t1;
+set debug="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=0;
+insert into t1(id,c1,c2) values (1,1,100);
+ERROR HY000: Undo log record is too big.
+set global innodb_dbug_panda_index_id=167;
+insert into t1(id,c1,c2) values (1,NULL,100);
+ERROR HY000: Undo log record is too big.
+set global innodb_dbug_panda_index_id=167;
+insert into t1(id,c1,c2) values (1,100,NULL);
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+select id,c2 from t1 force index(c2);
+id	c2
+select id,c3 from t1 force index(c3);
+id	c3
+select * from t1 force index(primary);
+id	c1	c2	c3
+set debug="-d,ib_panda_index_report_undo_fail";
+#
+# insert and rollback. Kill mysqld after btree operations and before rollback done
+# After restart, the transaction will be rolled back again.
+# We should guarantee the Idempotence of rollback.
+# ib_panda_after_undo_ins
+delete from t1;
+begin;
+insert into t1 values (1, 1, 100, 1000);
+set debug_sync = 'ib_panda_after_undo_ins signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1 values (2, 10, 100, 1000);
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+2	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+2	10	100	1000
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+2	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+2	10	100	1000
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c3 panda undo record has been ignored]
+# ib_clust_after_undo_ins
+delete from t1;
+begin;
+insert into t1 values (1, 1, 100, 1000);
+set debug_sync = 'ib_clust_after_undo_ins signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1 values (1, 1, 100, 1000);
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+1	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	1000
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+1	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	1000
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c3 panda undo record has been ignored]
+include/assert_grep.inc [Check c1 panda undo record has been ignored]
+include/assert_grep.inc [Check cluster undo record has been ignored]
+######################### insert by modify and rollback ####################################
+#
+# insert by modify and rollback(don't delete the delete marked record)
+delete from t1;
+set global innodb_purge_stop_now=ON;
+insert into t1(id,c1,c2) values (1, 10, 100);
+delete from t1 where id = 1;
+begin;
+insert into t1(id,c1,c2) values (2, 10, 100);
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+rollback;
+select id,c1 from t1 force index(c1);
+id	c1
+set global innodb_purge_run_now=ON;
+#
+# insert by modify and rollback(delete the delete marked record)
+delete from t1;
+set global innodb_purge_stop_now=ON;
+insert into t1(id,c1,c2) values (1, 10, 100);
+delete from t1 where id = 1;
+begin;
+insert into t1(id,c1,c2) values (2, 10, 100);
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+rollback;
+select id,c1 from t1 force index(c1);
+id	c1
+2	10
+set global innodb_purge_run_now=ON;
+#
+# insert by modify and rollback (caused by failure of reporting undo)
+delete from t1;
+set global innodb_purge_stop_now=ON;
+insert into t1(id,c1,c2) values (1, 10, 100);
+delete from t1 where id = 1;
+begin;
+set debug="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=0;
+insert into t1(id,c1,c2) values (2, 10, 100);
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+select id,c2 from t1 force index(c2);
+id	c2
+select id,c3 from t1 force index(c3);
+id	c3
+select * from t1 force index(primary);
+id	c1	c2	c3
+set debug="-d,ib_panda_index_report_undo_fail";
+set global innodb_purge_stop_now=ON;
+delete from t1;
+insert into t1(id,c1,c2) values (1, 10, 100);
+delete from t1 where id = 1;
+begin;
+set debug="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=167;
+insert into t1(id,c1,c2) values (2, 10, 100);
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+select id,c2 from t1 force index(c2);
+id	c2
+select id,c3 from t1 force index(c3);
+id	c3
+select * from t1 force index(primary);
+id	c1	c2	c3
+set debug="-d,ib_panda_index_report_undo_fail";
+set global innodb_purge_run_now=ON;
+#
+# insert by modify and rollback. Kill mysqld after btree operations and before rollback done
+# After restart, the transaction will be rolled back again.
+# We should guarantee the Idempotence of rollback.
+# ib_panda_after_undo_mod
+delete from t1;
+set global innodb_purge_stop_now=ON;
+insert into t1 values (1, 10, 100,1000);
+delete from t1 where id = 1;
+begin;
+insert into t1 values (2, 10, 100,1000);
+set debug_sync = 'ib_panda_after_undo_mod signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1 values (3, 100, 100, 1000);
+select id,c1 from t1 force index(c1);
+id	c1
+3	100
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+3	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+3	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+3	100	100	1000
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+3	100
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+3	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+3	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+3	100	100	1000
+9999	9999	9999	NULL
+set global innodb_purge_run_now=ON;
+include/assert_grep.inc [Check c3 panda undo record has been ignored]
+######################### delete and rollback ####################################
+#
+# delete and rollback
+delete from t1;
+insert into t1(id,c1,c2) values (1, 1, 100);
+insert into t1(id,c1,c2) values (2, null, null);
+begin;
+delete from t1 where c1 = 1;
+delete from t1 where c1 is null;
+select id,c1 from t1 force index(c1);
+id	c1
+rollback;
+select id,c1 from t1 force index(c1);
+id	c1
+2	NULL
+1	1
+#
+# delete and rollback (caused by failure of reporting undo)
+delete from t1;
+insert into t1(id,c1,c2) values (1, 1, 100);
+insert into t1(id,c1,c2) values (2, null, null);
+set debug="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=0;
+delete from t1 where c1 = 1;
+ERROR HY000: Undo log record is too big.
+set global innodb_dbug_panda_index_id=167;
+delete from t1 where c1 = 1;
+ERROR HY000: Undo log record is too big.
+set global innodb_dbug_panda_index_id=0;
+delete from t1 where c1 is null;
+ERROR HY000: Undo log record is too big.
+set global innodb_dbug_panda_index_id=167;
+delete from t1 where c1 is null;
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+2	NULL
+1	1
+select id,c2 from t1 force index(c2);
+id	c2
+2	NULL
+1	100
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	NULL	NULL	NULL
+set debug="-d,ib_panda_index_report_undo_fail";
+#
+# delete and rollback. Kill mysqld after btree operations and before rollback done
+# After restart, the transaction will be rolled back again.
+# We should guarantee the Idempotence of rollback.
+# ib_panda_after_undo_mod
+delete from t1;
+insert into t1 values (1, 1, 100, 1000);
+begin;
+delete from t1 where c1 = 1;
+set debug_sync = 'ib_panda_after_undo_mod signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+1	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	1000
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+1	1000
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	1000
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c3 panda undo record has been ignored]
+######################### update by (delete+insert) and rollback ####################################
+#
+# update by delete + insert and rollback
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+update t1 set c1 = 2 where c1 = 1;
+select id,c1 from t1 force index(c1);
+id	c1
+1	2
+rollback;
+insert into t1(id,c1,c2) values (2,null,null);
+begin;
+update t1 set id=3 where id =2;
+select id,c1 from t1 force index(c1);
+id	c1
+3	NULL
+1	1
+rollback;
+select id,c1 from t1 force index(c1);
+id	c1
+2	NULL
+1	1
+#
+# update by delete + insert, rollback caused by failure of reporting insert undo
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+SET DEBUG_SYNC='before_row_ins_sec_index_entry SIGNAL s1 WAIT_FOR s2';
+SET DEBUG ="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=999;
+update t1 set c1 = 2 where c1 = 1;;
+SET DEBUG_SYNC='NOW WAIT_FOR s1';
+SET GLOBAL innodb_dbug_panda_index_id=166;
+SET DEBUG_SYNC='NOW SIGNAL s2';
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+set debug="-d,ib_panda_index_report_undo_fail";
+set DEBUG_SYNC='RESET';
+insert into t1(id,c1,c2) values (2,null,null);
+begin;
+SET DEBUG_SYNC='before_row_ins_sec_index_entry SIGNAL s1 WAIT_FOR s2';
+SET DEBUG ="+d,ib_panda_index_report_undo_fail";
+set global innodb_dbug_panda_index_id=999;
+update t1 set id=3 where id =2;;
+SET DEBUG_SYNC='NOW WAIT_FOR s1';
+SET GLOBAL innodb_dbug_panda_index_id=166;
+SET DEBUG_SYNC='NOW SIGNAL s2';
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+2	NULL
+1	1
+select id,c2 from t1 force index(c2);
+id	c2
+2	NULL
+1	100
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	NULL	NULL	NULL
+set debug="-d,ib_panda_index_report_undo_fail";
+set DEBUG_SYNC='RESET';
+#
+# update by (delete+insert) and rollback. Kill mysqld after btree operations and before rollback done
+# After restart, the transaction will be rolled back again.
+# We should guarantee the Idempotence of rollback.
+# ib_panda_after_undo_ins
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+update t1 set c1 = 2 where c1 = 1;
+set debug_sync = 'ib_panda_after_undo_ins signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1(id,c1,c2) values (2,2,100);
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c1 panda undo record has been ignored]
+# ib_panda_after_undo_mod
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+update t1 set c1 = 2 where c1 = 1;
+set debug_sync = 'ib_panda_after_undo_mod signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1(id,c1,c2) values (2,2,100);
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c1 panda undo record has been ignored]
+# ib_clust_after_undo_mod
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+update t1 set c1 = 2 where c1 = 1;
+set debug_sync = 'ib_clust_after_undo_mod signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+insert into t1(id,c1,c2) values (2,2,100);
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+2	2
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+2	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+2	NULL
+9999	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+2	2	100	NULL
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c1 panda undo record has been ignored]
+include/assert_grep.inc [Check cluster undo record has been ignored]
+######################### update by modify and rollback ####################################
+#
+# update by modify and rollback
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+update t1 set id = id + 1;
+select id,c1 from t1 force index(c1);
+id	c1
+2	1
+rollback;
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+#
+# update by modify and rollback (caused by failure of reporting undo)
+delete from t1;
+insert into t1(id,c1,c2) values(1,1,100);
+begin;
+SET DEBUG ="+d,ib_panda_index_report_undo_fail";
+SET GLOBAL innodb_dbug_panda_index_id=0;
+update t1 set id = id + 1;
+ERROR HY000: Undo log record is too big.
+select id,c1 from t1 force index(c1);
+id	c1
+1	1
+select id,c2 from t1 force index(c2);
+id	c2
+1	100
+select id,c3 from t1 force index(c3);
+id	c3
+1	NULL
+select * from t1 force index(primary);
+id	c1	c2	c3
+1	1	100	NULL
+SET DEBUG ="-d,ib_panda_index_report_undo_fail";
+#
+# update by modify and rollback. Kill mysqld after btree operations and before rollback done
+# After restart, the transaction will be rolled back again.
+# We should guarantee the Idempotence of rollback.
+# ib_clust_after_undo_mod
+delete from t1;
+insert into t1 values(1,1,100,1);
+begin;
+update t1 set id = 2 where id=1;
+set debug_sync = 'ib_clust_after_undo_mod signal s1 wait_for s2';
+rollback;;
+set debug_sync='now wait_for s1';
+insert into t1(id,c1,c2) values (9999, 9999, 9999);
+# Kill and restart:--debug=d,pause_rollback_on_recovery
+ERROR HY000: Lost connection to MySQL server during query
+update t1 set id=3 where id=1;
+select id,c1 from t1 force index(c1);
+id	c1
+3	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+3	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+3	1
+select * from t1 force index(primary);
+id	c1	c2	c3
+3	1	100	1
+9999	9999	9999	NULL
+set global debug='-d,pause_rollback_on_recovery';
+select id,c1 from t1 force index(c1);
+id	c1
+3	1
+9999	9999
+select id,c2 from t1 force index(c2);
+id	c2
+3	100
+9999	9999
+select id,c3 from t1 force index(c3);
+id	c3
+9999	NULL
+3	1
+select * from t1 force index(primary);
+id	c1	c2	c3
+3	1	100	1
+9999	9999	9999	NULL
+include/assert_grep.inc [Check c1 panda undo record has been ignored]
+include/assert_grep.inc [Check c3 panda undo record has been ignored]
+include/assert_grep.inc [Check cluster undo record has been ignored]
+drop table t1;

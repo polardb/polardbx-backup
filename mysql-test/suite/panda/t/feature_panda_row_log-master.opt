@@ -1,0 +1,1 @@
+--log-error=$MYSQLTEST_VARDIR/log/feature_panda_row_log.err

@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # -*- cperl -*-
 
-# Copyright (c) 2004, 2022, Oracle and/or its affiliates. Copyright (c) 2023, 2024, Alibaba and/or its affiliates.
+# Copyright (c) 2004, 2022, Oracle and/or its affiliates.
 #
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License, version 2.0,
@@ -281,9 +281,8 @@ our @DEFAULT_SUITES = qw(
   parts
   perfschema
   query_rewrite_plugins
-  rpl
   rpl_gtid
-  rpl_nogtid
+  rpl_gtid_no_xpaxos
   secondary_engine
   service_status_var_registration
   service_sys_var_registration
@@ -299,6 +298,10 @@ our @DEFAULT_SUITES = qw(
   lizard
   innodb_gcn
   xcluster
+  changeset
+  polarx_rpc
+  proxy
+  panda
 );
 
 our $DEFAULT_SUITES = join ',', @DEFAULT_SUITES;
@@ -325,15 +328,13 @@ our $opt_resfile                   = $ENV{'MTR_RESULT_FILE'} || 0;
 our $opt_test_progress             = 1;
 our $opt_sanitize                  = 0;
 our $opt_shutdown_timeout          = $ENV{MTR_SHUTDOWN_TIMEOUT} || 20; # seconds
-our $opt_start_timeout             = $ENV{MTR_START_TIMEOUT} || 180;   # seconds
+our $opt_start_timeout             = $ENV{MTR_START_TIMEOUT} || 600;   # seconds
 our $opt_user                      = "root";
 our $opt_valgrind                  = 0;
 our $opt_valgrind_secondary_engine = 0;
 our $opt_verbose                   = 0;
 our $opt_xcluster                  = 1;
-our $xcluster_id_cnt               = 1;
 our $xcluster_info_prefix;
-our $xcluster_bootstrap            = 0;
 our $opt_flashback_area            = 0;
 # Visual Studio produces executables in different sub-directories
 # based on the configuration used to build them. To make life easier,
@@ -719,7 +720,7 @@ sub main {
   if ($opt_parallel > 1) {
     if ($opt_start_exit || $opt_stress || $is_option_mysqlx_port_set || $is_option_polarx_rpc_port_set) {
       mtr_warning("Parallel cannot be used neither with --start-and-exit nor",
-                  "--stress nor --mysqlx_port.\nSetting parallel value to 1.");
+                  "--stress nor --mysqlx_port nor --polarx_rpc_port.\nSetting parallel value to 1.");
       $opt_parallel = 1;
     }
   }
@@ -1618,6 +1619,7 @@ sub print_global_resfile {
   resfile_global("repeat",           $opt_repeat);
   resfile_global("sanitize",         $opt_sanitize         ? 1 : 0);
   resfile_global("shutdown-timeout", $opt_shutdown_timeout ? 1 : 0);
+  resfile_global("start-timeout",    $opt_start_timeout ? 1 : 0);
   resfile_global("sp-protocol",      $opt_sp_protocol      ? 1 : 0);
   resfile_global("start_time",       isotime $^T);
   resfile_global("suite-opt",        $opt_suite_opt);
@@ -1816,6 +1818,7 @@ sub command_line_setup {
     'retry-failure=i'       => \$opt_retry_failure,
     'retry=i'               => \$opt_retry,
     'shutdown-timeout=i'    => \$opt_shutdown_timeout,
+    'start-timeout=i'       => \$opt_start_timeout,
     'start'                 => \$opt_start,
     'start-and-exit'        => \$opt_start_exit,
     'start-dirty'           => \$opt_start_dirty,
@@ -1949,7 +1952,6 @@ sub command_line_setup {
   }
 
   if ($opt_xcluster) {
-    collect_option('skip-rpl', 1);
     collect_option('skip-ndb', 1);
 
     # force using binlog-format=row
@@ -2185,7 +2187,6 @@ sub command_line_setup {
     $opt_testcase_timeout = 7 * 24 * 60;
     $opt_suite_timeout    = 7 * 24 * 60;
     $opt_shutdown_timeout = 24 * 60;         # One day to shutdown
-    $opt_shutdown_timeout = 24 * 60;
     $opt_start_timeout    = 24 * 60 * 60;    # One day for PID file creation
   }
 
@@ -2766,6 +2767,12 @@ sub executable_setup () {
     my_find_bin($bindir,
                 [ "runtime_output_directory", "bin" ],
                 "my_openssl", NOT_REQUIRED);
+  # For polardbx-engine custom OpenSSL builds, look for extra/openssl/apps/openssl
+  if (!$exe_openssl) {
+    $exe_openssl = my_find_bin($bindir,
+                               [ "extra/openssl/apps" ],
+                               "openssl", NOT_REQUIRED);
+  }
   # For system OpenSSL builds, use openssl found in PATH:
   if (!$exe_openssl) {
     if (IS_MAC) {
@@ -4179,9 +4186,7 @@ sub initialize_servers {
       remove_stale_vardir();
       setup_vardir();
 
-      if (!$opt_xcluster) {
-        mysql_install_db(default_mysqld(), "$opt_vardir/data/");
-      }
+      mysql_install_db(default_mysqld(), "$opt_vardir/data/");
 
       # Save the value of MYSQLD_BOOTSTRAP_CMD before a test with bootstrap
       # options in the opt file runs, so that its original value is restored
@@ -4261,9 +4266,9 @@ sub mysql_install_db {
   my $install_basedir = $mysqld->value('#mtr_basedir');
   my $install_chsdir  = $mysqld->value('character-sets-dir');
   my $install_datadir = $datadir || $mysqld->value('datadir');
+  my $install_server_id = $mysqld->value('server-id');
 
   mtr_report("Installing system database");
-  $xcluster_bootstrap = 0;
 
   my $args;
   mtr_init_args(\$args);
@@ -4410,7 +4415,7 @@ sub mysql_install_db {
   # Add procedures for checking server is restored after testcase
   mtr_tofile($bootstrap_sql_file, mtr_grab_file("include/mtr_check.sql"));
 
-  if ($xcluster_id_cnt == 2 || $xcluster_id_cnt == 3) {
+  if ($install_server_id == 2 || $install_server_id == 3) {
     mtr_tofile($bootstrap_sql_file, "use mysql;\n");
   }
 
@@ -4445,8 +4450,7 @@ sub mysql_install_db {
   if ( $opt_xcluster ) {
     mtr_add_arg($args, "--cluster-id=1");
     mtr_add_arg($args, "--cluster-start-index=1");
-    mtr_add_arg($args, "--cluster-info=%s@%d", $xcluster_info_prefix, $xcluster_id_cnt);
-    $xcluster_id_cnt++;
+    mtr_add_arg($args, "--cluster-info=%s@%d", $xcluster_info_prefix, $install_server_id);
   }
 
   # Log bootstrap command
@@ -5147,7 +5151,7 @@ sub run_testcase ($) {
       }
       last if (defined $mysqld_oldleader);
       $err_cnt++;
-      if ($err_cnt < 5) {
+      if ($err_cnt < $opt_start_timeout) {
         mtr_report("Fail to find old leader, try again...");
       } else {
         mtr_warning("Fail to find old leader after $err_cnt times trying!!!");
@@ -5163,7 +5167,7 @@ sub run_testcase ($) {
       $ret = run_query($mysqld_leader, $query, "run_query.log", "run_query.error");
       last if ($ret == 0);
       $err_cnt++;
-      if ($err_cnt >= 10) {
+      if ($err_cnt >= 20) {
         mtr_warning("Fail to change consensus_leader after $err_cnt times trying!!!");
         report_failure_and_restart($tinfo);
         return 1;
@@ -5172,19 +5176,6 @@ sub run_testcase ($) {
       run_query($mysqld_oldleader, $query);
     }
     mtr_verbose("Finish change leader query.");
-    #}
-
-    # only run once
-    if ($xcluster_bootstrap == 0) {
-      #unlink db.opt
-      unlink("$opt_vardir/mysqld.1/data/test/db.opt");
-      my $args_leader;
-      mtr_init_args(\$args_leader);
-      mtr_verbose("Get the leader: " . $mysqld_leader->name());
-      mtr_add_arg($args_leader, "--defaults-file=%s", $path_config_file);
-      mtr_add_arg($args_leader, "--defaults-group-suffix=%s", $mysqld_leader->after('mysqld'));
-      $xcluster_bootstrap= 1;
-    }
   }
 
   # If '--start' or '--start-dirty' given, stop here to let user manually
@@ -5560,7 +5551,7 @@ sub run_testcase ($) {
     }
 
     # It's not mysqltest that has exited, kill it
-    mtr_report("Killing mysqltest pid $test");
+    mtr_report("Killing mysqltest pid2 $test");
     $test->kill();
 
     # Check if testcase timer expired
@@ -6211,7 +6202,7 @@ sub check_expected_crash_and_restart($$) {
               }
               last if (defined $mysqld_oldleader);
               $err_cnt++;
-              if ($err_cnt < 5) {
+              if ($err_cnt < $opt_start_timeout) {
                 mtr_report("Fail to find old leader, try again...");
               } else {
                 mtr_warning("Fail to find old leader after $err_cnt times trying!!!");
@@ -6226,7 +6217,7 @@ sub check_expected_crash_and_restart($$) {
               $ret = run_query($mysqld_leader, $query, "run_query.log", "run_query.error");
               last if ($ret == 0);
               $err_cnt++;
-              if ($err_cnt >= 10) {
+              if ($err_cnt >= 20) {
                 mtr_warning("Fail to change consensus_leader after $err_cnt times trying!!!");
                 report_failure_and_restart($tinfo);
                 return 1;
@@ -6519,9 +6510,6 @@ sub mysqld_arguments ($$$) {
       mtr_add_arg($args, "--skip-bdb");
     }
   }
-
-  # make explain select case stable
-  mtr_add_arg($args, "--loose-opt_force_index_pct_cached=1");
 
   if ($opt_lock_order) {
     my $lo_dep_1 = "$basedir/mysql-test/lock_order_dependencies.txt";
@@ -7161,7 +7149,6 @@ sub start_servers($) {
 
   my $server_id = 0;
   # Start mysqlds
-  $xcluster_id_cnt= 1;
   #generate xcluster_info_prefix
   $xcluster_info_prefix= '';
   my $xcluster_info_arr= ();
@@ -7171,7 +7158,6 @@ sub start_servers($) {
   }
   mtr_verbose('xcluster_info_prefix: ' . join(';', @$xcluster_info_arr));
   $xcluster_info_prefix= join(';', @$xcluster_info_arr);
-  $ENV{'XCLUSTER_INFO_1'} = $xcluster_info_prefix.'@1';
 
   foreach my $mysqld (mysqlds()) {
     # Group Replication requires a local port to be open on each server
@@ -7259,7 +7245,6 @@ sub start_servers($) {
     # in the opt file.
     if ($mysqld->{need_reinitialization}) {
       clean_dir($datadir);
-      $xcluster_id_cnt--;
       mysql_install_db($mysqld, $datadir, $bootstrap_opts);
       $tinfo->{'reinitialized'} = 1;
       # Remove the bootstrap.sql file so that a duplicate set of

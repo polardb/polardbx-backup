@@ -608,7 +608,7 @@ SET(SQL_SHARED_SOURCES
   stateless_allocator.cc
   strfunc.cc
   sys_vars.cc
-  sys_vars_ext.cc
+  # sys_vars_ext.cc
   sys_vars_resource_mgr.cc
   system_variables.cc
   table.cc
@@ -698,6 +698,7 @@ SET(SQL_SHARED_SOURCES
   lizard_rpl_rli.cc
   lizard/undo_proc.cc
   lizard_sql_class.cc
+  # package/proc_cleanout.cc
 )
 
 IF(BUILD_IS_SINGLE_CONFIG)

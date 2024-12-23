@@ -1,0 +1,724 @@
+SET GLOBAL innodb_page_cleaner_disabled_debug = 1;
+###############################
+# RR + insert + cmp=0 + non-del-mark
+###############################
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+insert into child values (20, 2);
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S,REC_NOT_GAP	2, 2	GRANTED
+commit;
+###############################
+# RR + insert + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+delete from parent where id = 2;
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+insert into child values (20, 2);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S	2, 2	GRANTED
+parent	id	S,GAP	3, 3	GRANTED
+child	PRIMARY	X	supremum pseudo-record	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RR + insert + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+insert into child values (40, 4);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S,GAP	5, 5	GRANTED
+child	PRIMARY	X	supremum pseudo-record	GRANTED
+commit;
+###############################
+# RC + insert + cmp=0 + non-del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+insert into child values (20, 2);
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S,REC_NOT_GAP	2, 2	GRANTED
+commit;
+###############################
+# RC + insert + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+delete from parent where id = 2;
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+insert into child values (20, 2);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S,REC_NOT_GAP	2, 2	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RC + insert + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+INDEX par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+ON DELETE CASCADE
+ON UPDATE CASCADE
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+insert into child values (40, 4);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+commit;
+###############################
+# DELETE
+###############################
+###############################
+# RR + delete + cmp=0 + non-del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+delete from parent where id = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+###############################
+# RR + delete + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+delete from child where id = 20;
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+delete from parent where id = 2;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S	2, 20	GRANTED
+child	par_ind	S,GAP	3, 30	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RR + delete + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+insert into parent values (7, 7);
+insert into child values (10, 1);
+insert into child values (50, 5);
+insert into child values (70, 7);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+delete from parent where id = 3;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	3, 3	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
+child	par_ind	S,GAP	5, 50	GRANTED
+commit;
+###############################
+# RC + delete + cmp=0 + non-del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+delete from parent where id = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+###############################
+# RC + delete + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+delete from child where id = 20;
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+delete from parent where id = 2;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RC + delete + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+insert into parent values (7, 7);
+insert into child values (10, 1);
+insert into child values (50, 5);
+insert into child values (70, 7);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+delete from parent where id = 3;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	3, 3	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
+commit;
+###############################
+# UPDATE
+###############################
+###############################
+# RR + update + cmp=0 + non-del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+update parent set id = 4 where id = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+###############################
+# RR + update + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+delete from child where id = 20;
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+update parent set id = 4 where id = 2;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S	2, 20	GRANTED
+child	par_ind	S,GAP	3, 30	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RR + update + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+insert into parent values (7, 7);
+insert into child values (10, 1);
+insert into child values (50, 5);
+insert into child values (70, 7);
+set session transaction_isolation = 'REPEATABLE-READ';
+begin;
+update parent set id = 8 where id = 3;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	3, 3	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
+child	par_ind	S,GAP	5, 50	GRANTED
+commit;
+###############################
+# RC + update + cmp=0 + non-del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+update parent set id = 4 where id = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+###############################
+# RC + update + cmp=0 + del-mark
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+set global innodb_undo_retention = 900;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (2, 2);
+insert into parent values (3, 3);
+insert into child values (10, 1);
+insert into child values (20, 2);
+insert into child values (30, 3);
+delete from child where id = 20;
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+update parent set id = 4 where id = 2;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+commit;
+set global innodb_undo_retention = default;
+###############################
+# RC + update + cmp<0
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1);
+insert into parent values (3, 3);
+insert into parent values (5, 5);
+insert into parent values (7, 7);
+insert into child values (10, 1);
+insert into child values (50, 5);
+insert into child values (70, 7);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+update parent set id = 8 where id = 3;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	id	X,REC_NOT_GAP	3, 3	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
+commit;
+###############################
+# FK check will convert implict lock.
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+pad int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1, 10);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+delete from parent where inc = 1;
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	1	GRANTED
+begin;
+insert into child values (10, 1);
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+child	NULL	IS	NULL	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	1	GRANTED
+commit;
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
+commit;
+###############################
+# FK check can not convert implict lock if the index is not modified.
+###############################
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+CREATE TABLE parent (
+inc INT auto_increment,
+id int,
+pad int,
+PRIMARY KEY (inc),
+UNIQUE KEY(id)
+) ENGINE=INNODB;
+CREATE TABLE child (
+id INT PRIMARY KEY,
+parent_id INT,
+UNIQUE KEY par_ind (parent_id),
+FOREIGN KEY (parent_id)
+REFERENCES parent(id)
+) ENGINE=INNODB;
+insert into parent values (1, 1, 10);
+set session transaction_isolation = 'READ-COMMITTED';
+begin;
+update parent set pad = 15 where inc = 1;
+begin;
+insert into child values (10, 1);
+select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
+OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
+parent	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
+parent	id	S,REC_NOT_GAP	1, 1	GRANTED
+parent	NULL	IX	NULL	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	1	GRANTED
+commit;
+commit;
+DROP TABLE IF EXISTS child;
+DROP TABLE IF EXISTS parent;
+SET GLOBAL innodb_page_cleaner_disabled_debug = 0;

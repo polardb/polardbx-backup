@@ -190,6 +190,16 @@ enum class Explain_format_type : ulong {
    0x10000000 /* was: MODE_NO_AUTO_CREATE_USER */ \
   )
 
+
+/* Bits for different ping check modes modes*/
+#define PING_MODE_IS_READABLE               1
+#define PING_MODE_IS_LEADER                 2
+#define PING_MODE_IS_WRITEABLE              4
+#define PING_MODE_NOT_IN_LEADER_TRANSFER    8
+#define PING_MODE_NO_CLUSTER_CHANGED        16
+#define PING_MODE_IS_IN_LEADER_TRANSFER     32
+#define PING_MODE_IS_PAXOS_APPLING          64
+
 /*
   Replication uses 8 bytes to store SQL_MODE in the binary log. The day you
   use strictly more than 64 bits by adding one more define above, you should
@@ -230,6 +240,7 @@ struct System_variables {
   long optimizer_trace_limit;
   ulong optimizer_trace_max_mem_size;
   sql_mode_t sql_mode;  ///< which non-standard SQL behaviour should be enabled
+  ulonglong ping_mode;  ///check system status for ping pkg
   ulonglong option_bits;  ///< OPTION_xxx constants, e.g. OPTION_PROFILING
   ha_rows select_limit;
   ha_rows max_join_size;
@@ -357,6 +368,8 @@ struct System_variables {
   bool session_track_schema;
   bool session_track_state_change;
   ulong session_track_transaction_info;
+  bool session_track_index;
+  bool opt_consensus_safe_for_reset_master;
 
   /*
     Time in seconds, after which the statistics in mysql.table/index_stats
@@ -376,6 +389,12 @@ struct System_variables {
     'COLUMN_TYPE' field.
   */
   bool show_old_temporals;
+
+  bool opt_force_revise;
+
+  /* Replica consistent read */
+  ulonglong opt_read_lsn;
+
   // Used for replication delay and lag monitoring
   ulonglong original_commit_timestamp;
 
@@ -399,6 +418,8 @@ struct System_variables {
   ulong group_replication_consistency;
 
   bool sql_require_primary_key;
+
+  bool opt_enable_show_ipk_info;
 
   bool opt_query_via_flashback_area;
 
@@ -512,6 +533,8 @@ struct System_variables {
 
   bool sequence_read_skip_cache;
 
+  bool rotate_log_table;
+
   /** Gcn to read a snapshot by asof select. */
   ulonglong innodb_snapshot_gcn;
 
@@ -528,6 +551,14 @@ struct System_variables {
   bool auto_savepoint;
 
   bool opt_index_format_gpp_enabled;
+
+  bool pushdown_range_limit;
+
+#ifdef HAVE_GCOV
+  bool flush_gcov_enabled;
+#endif
+
+  bool opt_index_format_panda_enabled;
 };
 
 /**
@@ -612,6 +643,7 @@ struct System_status_var {
   */
   double last_query_cost;
   ulonglong last_query_partial_plans;
+  uint64_t last_cluster_change_version;
 };
 
 /*
