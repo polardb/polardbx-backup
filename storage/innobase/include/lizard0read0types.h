@@ -62,7 +62,8 @@ typedef ib_mutex_t VisionListMutex;
 
 class Vision {
  public:
-  explicit Vision();
+  Vision();
+  Vision(Snapshot_vision *);
   virtual ~Vision() {}
 
  private:
