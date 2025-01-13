@@ -46,7 +46,7 @@ namespace lizard {
  * TRX_UNDO_PURGED state is enough for secondary index, so ignore
  * flashback area.
  * */
-extern Vision *row_vers_old_simulate_vision();
+extern const Vision *row_vers_old_simulate_vision();
 
 /** Jedge whether the cluster delete marked record still was needed.
  *
