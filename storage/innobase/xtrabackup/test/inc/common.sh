@@ -386,6 +386,8 @@ ${MYSQLD_EXTRA_MY_CNF_OPTS:-}
 loose_cluster_info=127.0.0.1:${MYSQLD_RAFT_PORT}@1
 new_rpc=0
 mysqlx=0
+enforce_gtid_consistency=FALSE
+gtid_mode=OFF
 
 [client]
 socket=${MYSQLD_SOCKET}
