@@ -13,6 +13,7 @@ INSERT INTO t1 VALUES (1, 1000);
 SET GLOBAL innodb_buf_flush_list_now=ON;
 SET GLOBAL innodb_log_checkpoint_now=ON;
 SET GLOBAL innodb_checkpoint_disabled=true;
+SET GLOBAL xa_detach_on_prepare=true;
 SET GLOBAL innodb_page_cleaner_disabled_debug=true; " | $MYSQL $MYSQL_ARGS -Ns test
 
 echo "
@@ -95,7 +96,7 @@ call dbms_xa.find_by_xid('ac_b6', '', 1);
 call dbms_xa.find_by_xid('ac_b7', '', 1);
 " | $MYSQL $MYSQL_ARGS -Ns test 2>&1 | awk '{$4=""; $5=""; $NF=""; print $0}' | sed 's/  */ /g; s/^ //; s/ $//' | tee $topdir/actual.result
 
-if diff -q "$topdir/actual.result" "$topdir/actual.result" > /dev/null; then
+if diff -q "$topdir/actual.result" "$topdir/expect.result" > /dev/null; then
   vlog "check success !"
 else
   vlog "check failed !"
