@@ -110,7 +110,7 @@ $CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
 cd $OLDPWD/../
 rm -rf $RPM_BUILD_ROOT
 MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 80 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 80))
-make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL || make DESTDIR=$RPM_BUILD_ROOT install -j $MIN_PARALLEL
+make DESTDIR=$RPM_BUILD_ROOT -j $MIN_PARALLEL install || make DESTDIR=$RPM_BUILD_ROOT -j $MIN_PARALLEL install
 find $RPM_BUILD_ROOT -name "libprotobuf*"
 rm -rf $RPM_BUILD_ROOT/%{_libdir}/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/lib/libmysqlservices.a
