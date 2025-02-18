@@ -28,7 +28,6 @@ Copyright (c) 2018, 2021, Alibaba and/or its affiliates. All rights reserved.
 #include "lizard0tcn.h"
 #include "btr0pcur.h"
 #include "buf0buf.h"
-#include "lizard0iv.h"
 #include "lizard0mon.h"
 #include "lizard0row.h"
 #include "lizard0undo0types.h"
