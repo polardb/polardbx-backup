@@ -240,6 +240,8 @@ innodb_data_file_purge_max_size
 innodb_data_file_purge_max_size
 innodb_dbug_gpp_no
 innodb_dbug_gpp_no
+innodb_ddl_cleanout_disable
+innodb_ddl_cleanout_disable
 innodb_dedicated_server
 innodb_dedicated_server
 innodb_freeze_db_if_no_cn_heartbeat_enable
