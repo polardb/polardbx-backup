@@ -10250,7 +10250,6 @@ static int mysql_init_variables() {
 #if defined(_WIN32)
   shared_memory_base_name = default_shared_memory_base_name;
 #endif
-
   return 0;
 }
 
