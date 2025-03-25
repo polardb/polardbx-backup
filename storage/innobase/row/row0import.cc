@@ -1371,7 +1371,7 @@ dberr_t row_import::match_table_columns(THD *thd) UNIV_NOTHROW {
            Since max_prefix may be different from the actual situation,
            the difference between cfg and target table is harmless.
         */
-        lizard_info(ER_LIZARD)
+        ib::info(ER_LIZARD)
             << "Column " << col_name << " max prefix mismatch. "
             << "max_prefix in cfg is " << cfg_col->max_prefix << ", while "
             << "col of destination table is " << col->max_prefix;
