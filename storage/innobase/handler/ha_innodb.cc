@@ -23727,7 +23727,7 @@ static MYSQL_SYSVAR_ULONG(
     pfs_data_locks_max_locks_per_batch, pfs_data_locks_max_locks_per_batch,
     PLUGIN_VAR_OPCMDARG,
     "Maximum number of data locks that can be displayed for a single "
-    "batch in performance_schema.data_locks.",
+    "batch in performance_schema.data_locks. (deprecated)",
     NULL, NULL, 1024 * 1024, 1, 1024 * 1024 * 1024, 0);
 
 static MYSQL_SYSVAR_BOOL(
