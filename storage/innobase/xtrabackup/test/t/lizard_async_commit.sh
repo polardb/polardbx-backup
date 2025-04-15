@@ -1,10 +1,11 @@
-require_debug_server
-
 . inc/common.sh
+
+require_debug_server
 
 mysqld_additional_args="--innodb_undo_retention=9000 --innodb_redo_log_capacity=500M --enable_polarx_rpc=0"
 
 backup_folder=${topdir}/backup
+rm -rf ${backup_folder}
 mkdir ${backup_folder}
 
 start_server ${mysqld_additional_args}
@@ -105,3 +106,4 @@ else
   exit -1
 fi
 
+rm -rf ${backup_folder}

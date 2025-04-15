@@ -84,6 +84,32 @@ function call_mysql_install_db()
         cd - >/dev/null 2>&1
 }
 
+function call_mysql_change_xpaxos_port()
+{
+        vlog "Calling mysql_change_xpaxos_port"
+
+        cd $MYSQL_BASEDIR
+
+        CLIENT_VERSION_STRING=`${MYSQL} --version`
+
+        CHANGE_XPAXOS_PORT_CMD="${MYSQLD} \
+        --defaults-file=${MYSQLD_VARDIR}/my.cnf \
+        --basedir=${MYSQL_BASEDIR} \
+        --core-file \
+        --cluster-force-change-meta=on "
+
+        if ! ${CHANGE_XPAXOS_PORT_CMD} ${MYSQLD_EXTRA_ARGS}
+        then
+            vlog "mysql_change_xpaxos_port failed. Server log (if exists):"
+            vlog "----------------"
+            cat ${MYSQLD_ERRFILE} >&2 || true
+            vlog "----------------"
+            exit -1
+        fi
+
+        cd - >/dev/null 2>&1
+}
+
 ########################################################################
 # Checks whether MySQL with the PID specified as an argument is alive
 ########################################################################
@@ -109,6 +135,33 @@ function mysql_ping()
     done
 
     return 1
+}
+
+function create_test_db_until_succ()
+{
+  local MAX_RETRIES=30
+  local SLEEP_TIME=1
+  local ATTEMPT=0
+
+  set +e
+  while [ $ATTEMPT -lt $MAX_RETRIES ]; do
+    vlog "Made $ATTEMPT attempts: ${MYSQL} ${MYSQL_ARGS} -e 'CREATE DATABASE IF NOT EXISTS test'"
+    ${MYSQL} ${MYSQL_ARGS} -e "CREATE DATABASE IF NOT EXISTS test" && return 0
+
+    ATTEMPT=$((ATTEMPT + 1))
+    # echo "Attempt $ATTEMPT failed. Retrying in $SLEEP_TIME seconds..."
+    sleep $SLEEP_TIME
+  done
+
+  set -e
+
+  vlog "create_test_db_until_succ failed. Server log (if exists):"
+  vlog "----------------"
+  cat ${MYSQLD_ERRFILE} >&2 || true
+  vlog "----------------"
+  exit -1
+
+  return 1
 }
 
 function run_cmd()
@@ -409,6 +462,9 @@ EOF
                 vlog "Skiping mysql_install_db of node $id for SST"
             fi
             new_instance=yes
+        else
+            vlog "Force change cluster_info becuase in-use xpaxos port "
+            call_mysql_change_xpaxos_port
         fi
 
         # Start the server
@@ -422,13 +478,14 @@ EOF
 
         if ! mysql_ping $!
         then
-            if grep "another mysqld server running on port" $MYSQLD_ERRFILE
+            if grep -E "another mysqld server running on port|alisql::Paxos::init|Fail to start libeasy service" $MYSQLD_ERRFILE
             then
                 if ((++attempts < max_attempts))
                 then
                     vlog "Made $attempts attempts to find a free port"
                     reset_server_variables $id
                     free_reserved_port $MYSQLD_PORT
+                    free_reserved_port $MYSQLD_RAFT_PORT
                     continue
                 else
                     vlog "Failed to find a free port after $attempts attempts"
@@ -448,7 +505,13 @@ EOF
 socket $MYSQLD_SOCKET"
 
     if [ $new_instance = yes ] && [ "${type}" = "standalone" ] ; then
-        ${MYSQL} ${MYSQL_ARGS} -e "CREATE DATABASE IF NOT EXISTS test"
+        # ${MYSQL} ${MYSQL_ARGS} -e "CREATE DATABASE IF NOT EXISTS test"
+
+        # Lizard Revision:
+        # Might failed with error:
+        # "The consensus leader is not allowed to do current operation"
+        # So will retry many times for anthor "ping".
+        create_test_db_until_succ
     fi
 }
 
@@ -475,6 +538,7 @@ function stop_server_with_id()
 
     # unlock the port number
     free_reserved_port $MYSQLD_PORT
+    free_reserved_port $MYSQLD_RAFT_PORT
 
     reset_server_variables $id
 }
@@ -515,6 +579,7 @@ function shutdown_server_with_id()
 
     # unlock the port number
     free_reserved_port $MYSQLD_PORT
+    free_reserved_port $MYSQLD_RAFT_PORT
 
     reset_server_variables $id
 }

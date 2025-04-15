@@ -3,13 +3,14 @@
 mysqld_additional_args="--enable_polarx_rpc=0 --loose_enable_consensus=0"
 
 backup_folder=${topdir}/backup
+rm -rf ${backup_folder}
 mkdir ${backup_folder}
 
 start_server ${mysqld_additional_args}
 
 run_cmd unzip -qo inc/old_v32_backup_data.zip -d $backup_folder
 
-xtrabackup --prepare --target-dir=${backup_folder} --innodb_buffer_pool_size=500M
+xtrabackup --prepare --target-dir=${backup_folder}
 
 stop_server
 rm -rf ${mysql_datadir}
@@ -26,3 +27,5 @@ if [ "$checksum1" != "$checksum2" ]; then
   vlog "Checksums do not match"
   exit -1
 fi
+
+rm -rf ${backup_folder}

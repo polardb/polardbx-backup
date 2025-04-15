@@ -1,6 +1,6 @@
-require_debug_server
-
 . inc/common.sh
+
+require_debug_server
 
 function wait_until_no_task()
 {
@@ -24,9 +24,10 @@ function wait_until_no_task()
     done
 }
 
-mysqld_additional_args="--innodb_buffer_pool_size=6G --innodb_buffer_pool_instances=4 --innodb_redo_log_capacity=10G --enable_polarx_rpc=0 --loose_enable_consensus=0"
+mysqld_additional_args="--innodb_buffer_pool_size=6G --innodb_buffer_pool_instances=4 --innodb_redo_log_capacity=10G --enable_polarx_rpc=0"
 
-backup_folder=${topdir}/backup
+backup_folder=${topdir}/backup_var
+rm -rf ${backup_folder}
 mkdir ${backup_folder}
 
 start_server ${mysqld_additional_args}
@@ -121,7 +122,7 @@ done
 wait_until_no_task
 vlog "Do DML Finished"
 
-xtrabackup --backup --target-dir=${backup_folder} 2>&1 | tee $topdir/pxb.log
+xtrabackup --backup --target-dir=${backup_folder} --core-file 2>&1 | tee $topdir/pxb.log
 xtrabackup --prepare --target-dir=${backup_folder}
 
 checksum1=`checksum_table test t1`
@@ -141,4 +142,5 @@ if [ "$checksum1" != "$checksum2" ]; then
   exit -1
 fi
 
+rm -rf ${backup_folder}
 

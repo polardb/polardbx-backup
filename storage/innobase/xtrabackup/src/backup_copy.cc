@@ -2204,7 +2204,12 @@ bool copy_back(int argc, char **argv) {
     }
 
     /* Generate new random uuid to compound new MK */
+#ifdef UNIV_DEBUG
+    /** TODO: Really bad and temporary solution. <16-04-25, zanye.zjy> */
+    std::string new_uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
+#else
     std::string new_uuid = xtrabackup::utils::generate_uuid();
+#endif
     memset(server_uuid, 0, Encryption::SERVER_UUID_LEN + 1);
     strncpy(server_uuid, new_uuid.c_str(), Encryption::SERVER_UUID_LEN);
 
