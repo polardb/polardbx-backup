@@ -34,8 +34,8 @@ insert into t1 values (7,7,7,'77777');
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.b should match the expected is_panda=1 condition]
 # create new index b_c within panda =false, b_c stays normal uk, b stays panda index.
-SET opt_index_format_panda_enabled=false;
-CREATE UNIQUE INDEX b_c ON t1(b,c);
+set opt_index_format_panda_enabled=false;
+CREATE UNIQUE INDEX b_c ON t1(b,c) ;
 include/assert.inc [The page_type INDEX for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The actual is_panda=0 for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
@@ -66,8 +66,8 @@ ERROR HY000: Schema mismatch (Index field count 8 doesn't match tablespace metad
 ALTER TABLE panda_tmp.t1 DROP INDEX b, DROP INDEX b_c;
 Warnings:
 Warning	1814	InnoDB: Tablespace has been discarded for table 't1'
-SET opt_index_format_panda_enabled=false;
-ALTER TABLE panda_tmp.t1 ADD UNIQUE INDEX b_c (b,c), ADD UNIQUE INDEX b (b);
+set opt_index_format_panda_enabled=false;
+ALTER TABLE panda_tmp.t1 ADD UNIQUE INDEX b_c (b,c) , ADD UNIQUE INDEX b (b) ;;
 Warnings:
 Warning	1814	InnoDB: Tablespace has been discarded for table 't1'
 ALTER TABLE panda_tmp.t1 IMPORT TABLESPACE;
@@ -84,9 +84,9 @@ ERROR HY000: Config file is missing for importing table t1
 ALTER TABLE panda_tmp.t1 IMPORT TABLESPACE;
 DROP DATABASE panda_tmp;
 # Add index with a new column e, index b and b_c stay stable.
-SET opt_index_format_panda_enabled=true;
 ALTER TABLE t1 ADD COLUMN e INT DEFAULT NULL;
-CREATE UNIQUE INDEX e_idx ON t1(e);
+set opt_index_format_panda_enabled=true;
+CREATE UNIQUE INDEX e_idx ON t1(e) ;
 include/assert.inc [The page_type PANDA_INDEX for test.t1.e_idx should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.e_idx should match the expected is_panda=1 condition]
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
@@ -138,15 +138,15 @@ include/assert.inc [The page_type PANDA_INDEX for test.t1.b_c should match the e
 include/assert.inc [The actual is_panda=1 for test.t1.b_c should match the expected is_panda=1 condition]
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.b should match the expected is_panda=1 condition]
-SET opt_index_format_panda_enabled=false;
-ALTER TABLE t1 DROP INDEX b_c, ADD UNIQUE INDEX b_c (b,c);
+set opt_index_format_panda_enabled=false;
+ALTER TABLE t1 DROP INDEX b_c, ADD UNIQUE INDEX b_c (b,c) ;
 include/assert.inc [The page_type INDEX for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The actual is_panda=0 for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.b should match the expected is_panda=1 condition]
 # Add unique index b_unique, index b and b_c stay stable.
-SET opt_index_format_panda_enabled=true;
-ALTER TABLE t1 ADD UNIQUE INDEX b_unique (b);
+set opt_index_format_panda_enabled=true;
+ALTER TABLE t1 ADD UNIQUE INDEX b_unique (b) ;
 Warnings:
 Warning	1831	Duplicate index 'b_unique' defined on the table 'test.t1'. This is deprecated and will be disallowed in a future release.
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b_unique should match the expected is_panda=1 condition]
@@ -233,8 +233,8 @@ SET opt_index_format_panda_enabled=true;
 ALTER TABLE t1 ADD COLUMN tmp_geo GEOMETRY SRID 4326;
 UPDATE t1 SET tmp_geo = ST_GeomFromText('POINT(0 0)', 4326) WHERE tmp_geo IS NULL;
 ALTER TABLE t1 MODIFY tmp_geo GEOMETRY NOT NULL SRID 4326;
-SET opt_index_format_panda_enabled=false;
-ALTER TABLE t1 ADD UNIQUE INDEX b_c(b,c);
+set opt_index_format_panda_enabled=false;
+ALTER TABLE t1 ADD UNIQUE INDEX b_c(b,c) ;
 SET opt_index_format_panda_enabled=true;
 ALTER TABLE t1 ADD SPATIAL INDEX tmp_spatial (tmp_geo);
 include/assert.inc [The page_type RTREE_INDEX for test.t1.tmp_spatial should match the expected is_panda=0 condition]
@@ -265,3 +265,4 @@ include/assert.inc [The actual is_panda=0 for test.t1.b_c should match the expec
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.b should match the expected is_panda=1 condition]
 # ------------------------- Clean up --------------------------------------------------
+drop table t1;

@@ -1,4 +1,21 @@
+#
+# $var_or_sea = var | sea
+#
 --source include/have_debug.inc
+
+if ($var_or_sea==var) {
+  --let $set_var_true=set opt_index_format_panda_enabled=true
+  --let $set_var_false=set opt_index_format_panda_enabled=false
+  --let $set_sea_true=
+  --let $set_sea_false=
+}
+if ($var_or_sea==sea) {
+  --let $set_var_true=set opt_index_format_panda_enabled=false
+  --let $set_var_false=set opt_index_format_panda_enabled=true
+  --let $set_sea_true= secondary_engine_attribute '{"panda index":"1"}'
+  --let $set_sea_false= secondary_engine_attribute '{"panda index":"0"}'
+}
+
 
 --echo #
 --echo # Test page_types in dd and in storage are consistent with all kinds of ddl.
@@ -38,8 +55,8 @@ insert into t1 values (7,7,7,'77777');
 
 # ----------------------------------------------------------------------------------------------------- #
 --echo # create new index b_c within opt_panda =false, b_c option stays normal index, b stays panda index.
-SET opt_index_format_panda_enabled=false;
-CREATE UNIQUE INDEX b_c ON t1(b,c);
+--eval $set_var_false
+--eval CREATE UNIQUE INDEX b_c ON t1(b,c) $set_sea_false;
 --let $INDEX_NAME=b_c
 --let $IS_PANDA=0
 --source suite/panda/include/panda_dd_consistent.inc

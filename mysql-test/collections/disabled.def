@@ -285,3 +285,6 @@ innodb.innodb-import-lctn_1                       : WL#000 Lizard can't import t
 
 # trx_sys_t::max_trx_id
 innodb.max_trx_id                                 : WL#000 Transaction commit no longer pushes up next_trx_id_or_no.
+
+main.engine_attribute          : WL#002 Lizard uses secondary engine attribute
+main.engine_attribute_debug    : WL#002 Lizard uses secondary engine attribute

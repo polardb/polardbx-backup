@@ -1,1 +1,2 @@
+--let $var_or_sea=var
 --source suite/panda/include/feature_panda_dd_consistent2.inc

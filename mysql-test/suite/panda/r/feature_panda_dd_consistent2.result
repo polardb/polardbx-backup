@@ -22,8 +22,8 @@ insert into t1 values (7,7,7,'77777');
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
 include/assert.inc [The actual is_panda=1 for test.t1.b should match the expected is_panda=1 condition]
 # create new index b_c within opt_panda =false, b_c option stays normal index, b stays panda index.
-SET opt_index_format_panda_enabled=false;
-CREATE UNIQUE INDEX b_c ON t1(b,c);
+set opt_index_format_panda_enabled=false;
+CREATE UNIQUE INDEX b_c ON t1(b,c) ;;
 include/assert.inc [The page_type INDEX for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The actual is_panda=0 for test.t1.b_c should match the expected is_panda=0 condition]
 include/assert.inc [The page_type PANDA_INDEX for test.t1.b should match the expected is_panda=1 condition]
