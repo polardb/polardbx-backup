@@ -81,7 +81,7 @@ Data dictionary interface */
 #include "lizard0dict.h"
 #include "lizard0row.h"
 #include "lizard0page.h"
-#include "sql/dd/lizard_policy_types.h"
+#include "sql/dd/komodo0dd0policy0types.h"
 
 const char *DD_instant_col_val_coder::encode(const byte *stream, size_t in_len,
                                              size_t *out_len) {
@@ -936,8 +936,8 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
     dd_fill_instant_columns_default(*dd_table, table);
   }
 
-  const lizard::Indexes_policy &indexes_policy =
-      [dd_part, dd_table]() -> lizard::Indexes_policy {
+  const komodo::Indexes_policy &indexes_policy =
+      [dd_part, dd_table]() -> komodo::Indexes_policy {
     if (dd_part)
       return lizard::dd_fill_indexes_policy(dd_part);
     else
@@ -1120,7 +1120,7 @@ dict_table_t *dd_table_create_on_dd_obj(const dd::Table *dd_table,
           table->name.m_name, FTS_DOC_ID_INDEX_NAME, 0, DICT_UNIQUE, 1);
       doc_id_index->add_field(FTS_DOC_ID_COL_NAME, 0, true);
 
-      const lizard::Index_policy *index_policy = nullptr;
+      const komodo::Index_policy *index_policy = nullptr;
       for (ulint i = 0; i < dd_table->indexes().size(); i++) {
         if (dd_table->indexes()[i]->name() == FTS_DOC_ID_INDEX_NAME) {
           index_policy = &indexes_policy[i];
@@ -3883,7 +3883,7 @@ template const dict_index_t *dd_find_index<dd::Partition_index>(
 @retval         HA_ERR_TOO_BIG_ROW if the record is too long */
 [[nodiscard]] static int dd_fill_one_dict_index(
     const dd::Index *dd_index, dict_table_t *table, const TABLE_SHARE *form,
-    uint key_num, const lizard::Index_policy &index_policy) {
+    uint key_num, const komodo::Index_policy &index_policy) {
   const KEY &key = form->key_info[key_num];
   ulint type = 0;
   unsigned n_fields = key.user_defined_key_parts;
@@ -4165,7 +4165,7 @@ inline void dd_copy_from_table_share(THD *thd, dict_table_t *table,
 @return 0 if successful, otherwise error number */
 inline int dd_fill_dict_index(const dd::Table &dd_table, const TABLE *m_form,
                               dict_table_t *m_table, THD *m_thd,
-                              const lizard::Indexes_policy &indexes_policy) {
+                              const komodo::Indexes_policy &indexes_policy) {
   int error = 0;
 
   ut_ad(!dict_sys_mutex_own());
@@ -4250,7 +4250,7 @@ inline int dd_fill_dict_index(const dd::Table &dd_table, const TABLE *m_form,
             m_table->name.m_name, FTS_DOC_ID_INDEX_NAME, 0, DICT_UNIQUE, 1);
         doc_id_index->add_field(FTS_DOC_ID_COL_NAME, 0, true);
 
-        const lizard::Index_policy *index_policy = nullptr;
+        const komodo::Index_policy *index_policy = nullptr;
         for (ulint i = 0; i < dd_table.indexes().size(); i++) {
           if (dd_table.indexes()[i]->name() == FTS_DOC_ID_INDEX_NAME) {
             index_policy = &indexes_policy[i];
@@ -4762,7 +4762,7 @@ template <typename Table>
 static inline dict_table_t *dd_fill_dict_table(
     const Table *dd_tab, const TABLE *m_form, const char *norm_name,
     HA_CREATE_INFO *create_info, bool zip_allowed, bool strict, THD *m_thd,
-    bool is_implicit, const lizard::Table_policy &table_policy) {
+    bool is_implicit, const komodo::Table_policy &table_policy) {
   ut_ad(dd_tab != nullptr);
   ut_ad(m_thd != nullptr);
   ut_ad(norm_name != nullptr);
@@ -6056,7 +6056,7 @@ dict_table_t *dd_open_table_one(dd::cache::Dictionary_client *client,
   bool first_index = true;
 
   /* Create dict_table_t for the table */
-  lizard::Table_policy table_policy;
+  komodo::Table_policy table_policy;
   lizard::dd_fill_table_policy(table_policy, dd_table->table());
   dict_table_t *m_table =
       dd_fill_dict_table(dd_table, table, norm_name, nullptr, zip_allowed,

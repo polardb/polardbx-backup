@@ -38,8 +38,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0scn.h"
 #include "lizard0gcs.h"
 
-#include "sql/lizard/lizard_service.h"  // MyVisionGCN...
-
 namespace lizard {
 
 /**

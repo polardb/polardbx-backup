@@ -1,6 +1,6 @@
 /*****************************************************************************
 
-Copyright (c) 2013, 2023, Alibaba and/or its affiliates. All Rights Reserved.
+Copyright (c) 2013, 2024, Alibaba and/or its affiliates. All Rights Reserved.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -24,14 +24,21 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-#ifndef LIZARD_LIZARD_SNAPSHOT_INCLUDED
-#define LIZARD_LIZARD_SNAPSHOT_INCLUDED
+/** @file sql/transaction/komodo0snapshot.h
+
+  komodo asof snapshot.
+
+  Created 2024-07-24 by jianwei.zhao
+ *******************************************************/
+
+#ifndef komodo0snapshot_h
+#define komodo0snapshot_h
 
 #include "lex_string.h"
 #include "my_dbug.h"
 #include "my_inttypes.h"
 
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
 
 class THD;
 class Item;
@@ -40,7 +47,7 @@ class Table_ref;
 struct TABLE;
 struct LEX;
 
-namespace lizard {
+namespace komodo {
 
 /** Statement snapshot type at mysql server layer*/
 typedef enum {
@@ -731,6 +738,6 @@ extern void simulate_snapshot_clause(THD *thd, Table_ref *all_tables);
 
 extern bool evaluate_snapshot(THD *thd, const LEX *lex);
 
-}  // namespace lizard
+}  // namespace komodo
 
 #endif

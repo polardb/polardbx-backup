@@ -348,7 +348,7 @@ static void trx_erase_read_undo_rec(const page_size_t &page_size) {
   @retval	commit mark of log header
 */
 commit_mark_t trx_erase_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                     rseg_stat_t *stat) {
+                                     komodo::rseg_stat_t *stat) {
   mtr_t mtr;
   trx_rsegf_t *rseg_hdr;
   trx_ulogf_t *log_hdr;

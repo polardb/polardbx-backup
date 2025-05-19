@@ -41,7 +41,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0gcs.h"
 #include "lizard0undo.h"
 
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/transaction/komodo0snapshot.h"
 #include "lizard0txn0rec.h"
 #include "lizard0xa.h"
 
@@ -70,7 +70,7 @@ Vision::Vision()
       m_snapshot_vision(nullptr),
       m_xa_vision() {}
 
-Vision::Vision(Snapshot_vision *sv)
+Vision::Vision(komodo::Snapshot_vision *sv)
     : m_snapshot_scn(SCN_NULL),
       m_list_idx(VISION_LIST_IDX_NULL),
       m_creator_trx_id(TRX_ID_MAX),
@@ -179,8 +179,8 @@ void VisionContainer::vision_open(trx_t *trx) {
 
   /** Verify commit snapshot module correctness. */
   if (srv_vision_use_commit_snapshot_debug) {
-    Snapshot_scn_vision v(vision->snapshot_scn(), 0);
-    vision->m_up_limit_id = gcs_search_up_limit_tid<Snapshot_scn_vision>(&v);
+    komodo::Snapshot_scn_vision v(vision->snapshot_scn(), 0);
+    vision->m_up_limit_id = gcs_search_up_limit_tid<komodo::Snapshot_scn_vision>(&v);
   }
 
   /* Cache min active tid. */
@@ -249,129 +249,6 @@ ulint VisionContainer::size() const {
     3. trx_sys_close
   */
   return m_size;
-}
-
-/**
-  Judge visible by txn relation info.
-
-  Attention:
-   asof
-    1) Will see myself modification
-    2) Not see uncommitted modification
-
-  @retval     whether the vision sees the modifications of id.
-              True if visible
-*/
-bool Snapshot_scn_vision::modification_visible(void *txn_rec) const {
-  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
-  /** Promise committed trx and not myself. */
-  ut_ad(rec->is_committed());
-
-  return rec->scn <= m_scn;
-}
-
-/**
-  Judge visible by txn relation info.
-
-  Attention:
-   asof
-    1) Will see myself modification
-    2) Not see uncommitted modification
-
-  @retval     whether the vision sees the modifications of id.
-              True if visible
-*/
-bool Snapshot_assigned_gcn_vision::modification_visible(void *txn_rec) const {
-  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
-  /** Promise committed trx and not myself. */
-  ut_ad(rec->is_committed());
-
-  if (rec->gcn == m_gcn) {
-    if (rec->csr() == CSR_ASSIGNED) {
-      /** Case 1: Usually, it is impossible for distributed writing and
-      distributed reading to have the same GCN. However, for the flashback
-      query, it might happen because the AS OF GCN might be converted by
-      timestamp.
-
-      In such a case, we think is's read-after-write. */
-      return true;
-    } else {
-      /** Case 2: If the record is generate by local trx, then it must happen
-      after the distribute reading. */
-      return false;
-    }
-  } else {
-    return rec->gcn < m_gcn;
-  }
-}
-
-/**
-  Judge visible by txn relation info.
-
-  Attention:
-   asof
-    1) Will see myself modification
-    2) Not see uncommitted modification
-
-  @retval     whether the vision sees the modifications of id.
-              True if visible
-*/
-bool Snapshot_automatic_gcn_vision::modification_visible(void *txn_rec) const {
-  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
-  /** Promise committed trx and not myself. */
-  ut_ad(rec->is_committed());
-
-  if (rec->gcn == m_gcn) {
-    if (rec->csr() == CSR_ASSIGNED) {
-      /** Case 3: If the record is generate by distributed trx, then it must
-      happen before the local reading opened. */
-      return true;
-    } else {
-      if (!rec->is_slave()) {
-        /** Case 4: If the record is generate by local trx, the the visibility
-        judgment of the local read depends entirely on the local commit
-        number (SCN).*/
-        return rec->scn <= m_current_scn;
-      } else {
-        /** Case 5: If a single-shard read query two branchs of a global
-        transaction, then the two branchs shoud share a commit state. */
-        return modification_visible_by_share_cn(rec);
-      }
-    }
-  } else {
-    return rec->gcn < m_gcn;
-  }
-}
-
-bool Snapshot_automatic_gcn_vision::modification_visible_by_share_cn(
-    void *rec) const {
-  txn_rec_t *txn_rec = static_cast<txn_rec_t *>(rec);
-  txn_rec_t ref_txn_rec;
-
-  /** Must be Single Shard Transaction, and the master branch must be distribute
-  transation. So never: creator_trx_id == txn_rec->trx_id. */
-  bool active = txn_rec_get_master_by_lookup(txn_rec, &ref_txn_rec);
-
-  /**
-    For normal GCN based XA transaction, the external commit number is still
-    not yet knonwn after XA PREPARE. So query must wait until the transaction
-    committing.
-
-    For async commt XA transaction, the external commit number of a master branch
-    should be same as its slave branchs. So no need to wait if the master branch
-    is still active.
-  */
-  if (active) {
-    /** Still active. Assume that the transaction will get a COMMIT_GCN >= my
-    snapshot_gcn. */
-    ut_ad(ref_txn_rec.scn == SCN_NULL);
-    return false;
-  } else {
-    /** Skip infinite recursion */
-    ut_a(!ref_txn_rec.is_slave());
-    ut_a(ref_txn_rec.is_committed());
-    return modification_visible(&ref_txn_rec);
-  }
 }
 
 bool Vision::modifications_visible_mvcc(txn_rec_t *txn_rec,
@@ -550,3 +427,129 @@ void AsofVisonWrapper::release_snapshot_vision() {
 }
 
 }  // namespace lizard
+ 
+namespace komodo {
+/**
+  Judge visible by txn relation info.
+
+  Attention:
+   asof
+    1) Will see myself modification
+    2) Not see uncommitted modification
+
+  @retval     whether the vision sees the modifications of id.
+              True if visible
+*/
+bool Snapshot_scn_vision::modification_visible(void *txn_rec) const {
+  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
+  /** Promise committed trx and not myself. */
+  ut_ad(rec->is_committed());
+
+  return rec->scn <= m_scn;
+}
+
+/**
+  Judge visible by txn relation info.
+
+  Attention:
+   asof
+    1) Will see myself modification
+    2) Not see uncommitted modification
+
+  @retval     whether the vision sees the modifications of id.
+              True if visible
+*/
+bool Snapshot_assigned_gcn_vision::modification_visible(void *txn_rec) const {
+  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
+  /** Promise committed trx and not myself. */
+  ut_ad(rec->is_committed());
+
+  if (rec->gcn == m_gcn) {
+    if (rec->csr() == CSR_ASSIGNED) {
+      /** Case 1: Usually, it is impossible for distributed writing and
+      distributed reading to have the same GCN. However, for the flashback
+      query, it might happen because the AS OF GCN might be converted by
+      timestamp.
+
+      In such a case, we think is's read-after-write. */
+      return true;
+    } else {
+      /** Case 2: If the record is generate by local trx, then it must happen
+      after the distribute reading. */
+      return false;
+    }
+  } else {
+    return rec->gcn < m_gcn;
+  }
+}
+
+/**
+  Judge visible by txn relation info.
+
+  Attention:
+   asof
+    1) Will see myself modification
+    2) Not see uncommitted modification
+
+  @retval     whether the vision sees the modifications of id.
+              True if visible
+*/
+bool Snapshot_automatic_gcn_vision::modification_visible(void *txn_rec) const {
+  txn_rec_t *rec = static_cast<txn_rec_t *>(txn_rec);
+  /** Promise committed trx and not myself. */
+  ut_ad(rec->is_committed());
+
+  if (rec->gcn == m_gcn) {
+    if (rec->csr() == CSR_ASSIGNED) {
+      /** Case 3: If the record is generate by distributed trx, then it must
+      happen before the local reading opened. */
+      return true;
+    } else {
+      if (!rec->is_slave()) {
+        /** Case 4: If the record is generate by local trx, the the visibility
+        judgment of the local read depends entirely on the local commit
+        number (SCN).*/
+        return rec->scn <= m_current_scn;
+      } else {
+        /** Case 5: If a single-shard read query two branchs of a global
+        transaction, then the two branchs shoud share a commit state. */
+        return modification_visible_by_share_cn(rec);
+      }
+    }
+  } else {
+    return rec->gcn < m_gcn;
+  }
+}
+
+bool Snapshot_automatic_gcn_vision::modification_visible_by_share_cn(
+    void *rec) const {
+  txn_rec_t *txn_rec = static_cast<txn_rec_t *>(rec);
+  txn_rec_t ref_txn_rec;
+
+  /** Must be Single Shard Transaction, and the master branch must be distribute
+  transation. So never: creator_trx_id == txn_rec->trx_id. */
+  bool active = lizard::txn_rec_get_master_by_lookup(txn_rec, &ref_txn_rec);
+
+  /**
+    For normal GCN based XA transaction, the external commit number is still
+    not yet knonwn after XA PREPARE. So query must wait until the transaction
+    committing.
+
+    For async commt XA transaction, the external commit number of a master branch
+    should be same as its slave branchs. So no need to wait if the master branch
+    is still active.
+  */
+  if (active) {
+    /** Still active. Assume that the transaction will get a COMMIT_GCN >= my
+    snapshot_gcn. */
+    ut_ad(ref_txn_rec.scn == SCN_NULL);
+    return false;
+  } else {
+    /** Skip infinite recursion */
+    ut_a(!ref_txn_rec.is_slave());
+    ut_a(ref_txn_rec.is_committed());
+    return modification_visible(&ref_txn_rec);
+  }
+}
+
+}  // namespace komodo

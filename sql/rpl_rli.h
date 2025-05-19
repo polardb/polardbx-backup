@@ -63,7 +63,7 @@
 #include "sql/system_variables.h"
 #include "sql/table.h"
 
-#include "sql/lizard_rpl_rli.h"
+#include "sql/komodo0rpl0rli.h"
 
 class Commit_order_manager;
 class Master_info;
@@ -2119,15 +2119,15 @@ class Relay_log_info : public Rpl_info {
   virtual void post_commit(bool on_rollback);
 
  protected:
-  lizard::Begin_events_before_gtid_manager m_b_events_before_gtid_mgr;
+  komodo::Begin_events_before_gtid_manager m_b_events_before_gtid_mgr;
 
  public:
-  lizard::Begin_events_before_gtid_manager &get_b_events_before_gtid_mgr() {
+  komodo::Begin_events_before_gtid_manager &get_b_events_before_gtid_mgr() {
     return m_b_events_before_gtid_mgr;
   }
 
  private:
-  friend lizard::Begin_events_before_gtid_manager;
+  friend komodo::Begin_events_before_gtid_manager;
 };
 
 /**

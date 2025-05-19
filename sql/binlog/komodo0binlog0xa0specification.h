@@ -24,21 +24,21 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/binlog/binlog_xa_specification.h
+/** @file sql/binlog/komodo0binlog0xa0specification.h
 
   Transaction coordinator (binlog) log structure specification.
 
   Created 2023-06-14 by Jianwei.zhao
  *******************************************************/
 
-#ifndef SQL_BINLOG_BINLOG_XA_SPECIFICATION_H
-#define SQL_BINLOG_BINLOG_XA_SPECIFICATION_H
+#ifndef komodo0binlog0xa0specification_h
+#define komodo0binlog0xa0specification_h
 
-#include "sql/xa_specification.h"
+#include "sql/xa/komodo0xa0specification.h"
 
 #include "sql/rpl_gtid.h"
 
-namespace binlog {
+namespace komodo {
 
 /** XA specification when TC_LOG = Binary Log */
 class Binlog_xa_specification : public XA_specification {
@@ -130,5 +130,5 @@ class Commit_binlog_xa_specification {
   Binlog_xa_specification *m_spec;
 };
 
-}  // namespace binlog
+}  // namespace komodo
 #endif

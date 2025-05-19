@@ -1,46 +1,57 @@
-/* Copyright (c) 2018, 2023, Alibaba and/or its affiliates. All rights reserved.
+/*****************************************************************************
 
-   This program is free software; you can redistribute it and/or modify
-   it under the terms of the GNU General Public License, version 2.0,
-   as published by the Free Software Foundation.
+Copyright (c) 2013, 2023, Alibaba and/or its affiliates. All Rights Reserved.
 
-   This program is also distributed with certain software (including
-   but not limited to OpenSSL) that is licensed under separate terms,
-   as designated in a particular file or component or in included license
-   documentation.  The authors of MySQL hereby grant you an additional
-   permission to link the program and your derivative works with the
-   separately licensed software that they have included with MySQL.
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 2.0, as published by the
+Free Software Foundation.
 
-   This program is distributed in the hope that it will be useful,
-   but WITHOUT ANY WARRANTY; without even the implied warranty of
-   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-   GNU General Public License, version 2.0, for more details.
+This program is also distributed with certain software (including but not
+limited to OpenSSL) that is licensed under separate terms, as designated in a
+particular file or component or in included license documentation. The authors
+of MySQL hereby grant you an additional permission to link the program and
+your derivative works with the separately licensed software that they have
+included with MySQL.
 
-   You should have received a copy of the GNU General Public License
-   along with this program; if not, write to the Free Software
-   Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License, version 2.0,
+for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program; if not, write to the Free Software Foundation, Inc.,
+51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
+
+*****************************************************************************/
+
+/** @file sql/xa/komodo0xa0proc.h
+
+  Komodo xa transaction procedure
+
+  Created 2023-06-20 by zanye
+ *******************************************************/
 
 #include <algorithm>
 
-#include "sql/lizard/lizard_hb_freezer.h"
-#include "sql/mysqld.h"  // server_uuid_ptr...
+#include "sql/mysqld.h" // server_uuid_ptr...
 #include "sql/protocol.h"
-#include "sql/sql_parse.h"  // sql_command_flags...
-#include "sql/xa/lizard_xa_proc.h"
-#include "sql/xa/lizard_xa_trx.h"
+#include "sql/sql_parse.h" // sql_command_flags...
+#include "sql/transaction/komodo0hb0freezer.h"
+#include "sql/xa/komodo0xa0proc.h"
+#include "sql/xa/komodo0xa0trx.h"
 #include "sql/xa/sql_xa_commit.h"
 #include "sql/xa/sql_xa_prepare.h"
-#include "sql/xa/transaction_cache.h"  // xa::Transaction_cache::find...
+#include "sql/xa/transaction_cache.h" // xa::Transaction_cache::find...
 
-#include "sql/lizard_binlog.h"
-#include "sql/xa/lizard_xa_proc.h"
-#include "sql/xa/lizard_xa_trx.h"
-#include "sql/lizard/lizard_hb_freezer.h"
+#include "sql/komodo0binlog.h"
+#include "sql/xa/komodo0xa0proc.h"
+#include "sql/xa/komodo0xa0trx.h"
+#include "sql/transaction/komodo0hb0freezer.h"
 #include "sql/raii/sentry.h"
 
-using namespace lizard;
+namespace komodo {
 
-namespace im {
+using namespace im;
 
 /* All concurrency control system memory usage */
 PSI_memory_key key_memory_xa_proc;
@@ -175,7 +186,7 @@ void Sql_cmd_xa_proc_find_by_xid::send_result(THD *thd, bool error) {
     DBUG_VOID_RETURN;
   }
 
-  lizard::xa::search_trx_info(&xid, &info, slot_ptr_hint);
+  search_trx_info(&xid, &info, slot_ptr_hint);
 
   if (m_proc->send_result_metadata(thd)) DBUG_VOID_RETURN;
 
@@ -361,7 +372,7 @@ bool Sql_cmd_xa_proc_prepare_with_trx_slot::pc_execute(THD *thd) {
   }
 
   /** 3. Assign transaction slot. */
-  if (lizard::xa::apply_trx_for_xa(thd, &xid, &m_slot_ptr, nullptr)) {
+  if (apply_trx_for_xa(thd, &xid, &m_slot_ptr, nullptr)) {
     DBUG_RETURN(true);
   }
 
@@ -405,7 +416,7 @@ void Sql_cmd_xa_proc_prepare_with_trx_slot::send_result(THD *thd, bool error) {
 
 bool Sql_cmd_xa_proc_send_heartbeat::pc_execute(THD *) {
   DBUG_ENTER("Sql_cmd_xa_proc_send_heartbeat::pc_execute");
-  lizard::hb_freezer_heartbeat();
+  hb_freezer_heartbeat();
 
   DBUG_RETURN(false);
 }
@@ -522,7 +533,7 @@ bool Sql_cmd_xa_proc_ac_prepare::pc_execute(THD *thd) {
   }
 
   /** 3. Assign transaction slot. */
-  if (lizard::xa::apply_trx_for_xa(thd, &xid, &m_slot_ptr, &m_trx_id)) {
+  if (apply_trx_for_xa(thd, &xid, &m_slot_ptr, &m_trx_id)) {
     DBUG_RETURN(true);
   }
 
@@ -708,4 +719,4 @@ bool Sql_cmd_xa_proc_ac_commit::pc_execute(THD *thd) {
   DBUG_RETURN(false);
 }
 
-}  // namespace im
+}  // namespace komodo

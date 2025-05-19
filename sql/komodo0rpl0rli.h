@@ -31,8 +31,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
   Created 2023-07-12 by Jiyang.zhang
  *******************************************************/
-#ifndef LIZARD_LIZARD_RPL_RLI_INCLUDED
-#define LIZARD_LIZARD_RPL_RLI_INCLUDED
+#ifndef komodo0rpl0rli_h
+#define komodo0rpl0rli_h
 
 #include <cstddef>  // size_t...
 
@@ -41,7 +41,7 @@ class Relay_log_info;
 
 void start_sjg_and_enque_gaq(Relay_log_info *rli, Log_event *ev);
 
-namespace lizard {
+namespace komodo {
 class Begin_events_before_gtid_manager {
  public:
   static bool is_b_events_before_gtid(Log_event *ev);
@@ -62,6 +62,6 @@ class Begin_events_before_gtid_manager {
 
 constexpr auto is_b_events_before_gtid =
     &Begin_events_before_gtid_manager::is_b_events_before_gtid;
-}  // namespace lizard
+}  // namespace komodo
 
 #endif // LIZARD_LIZARD_RPL_RLI_INCLUDED

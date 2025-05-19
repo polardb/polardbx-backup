@@ -67,7 +67,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0undo.h"
 #include "lizard0xa.h"
 
-#include "sql/binlog/binlog_xa_specification.h"
+#include "sql/binlog/komodo0binlog0xa0specification.h" 
 
 /* How should the old versions in the history list be managed?
    ----------------------------------------------------------

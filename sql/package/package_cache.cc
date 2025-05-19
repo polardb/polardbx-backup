@@ -47,8 +47,8 @@
 
 #include "sql/package/show_native_procedure.h"
 
-#include "sql/lizard/undo_proc.h"
-#include "sql/xa/lizard_xa_proc.h"
+#include "sql/transaction/komodo0undo0proc.h"
+#include "sql/xa/komodo0xa0proc.h"
 // #include "sql/xrpc/xrpc_proc.h"
 // #include "sql/proxy/proxy_proc.h"
 
@@ -145,165 +145,187 @@ void package_context_init() {
 #endif
   package_inited = true;
 
-// #ifndef NDEBUG
-//   /* The schema of dummy and dummy_2 proc */
-//   LEX_CSTRING PROC_DUMMY_SCHEMA = {C_STRING_WITH_LEN("mysql")};
-//   register_package<Proc, Proc_dummy>(PROC_DUMMY_SCHEMA);
-//   register_package<Proc, Proc_dummy_2>(PROC_DUMMY_SCHEMA);
-// #endif
-// 
-//   /* dbms_tso.get_timestamp() */
-//   register_package<Proc, Proc_get_timestamp>(TSO_PROC_SCHEMA);
-// 
-//   /* dbms_xa.find_by_xid("$gtrid", "$bqual", "$formatID") */
-//   register_package<Proc, Xa_proc_find_by_xid>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.find_by_xid("$gtrid", "$bqual", "$formatID", "$uba_hint") */
-//   register_package<Proc, Xa_proc_find_by_xid_with_hint>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.prepare_with_trx_slot */
-//   register_package<Proc, Xa_proc_prepare_with_trx_slot>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.send_heartbeat() */
-//   register_package<Proc, Xa_proc_send_heartbeat>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.advance_gcn_no_flush() */
-//   register_package<Proc, Xa_proc_advance_gcn_no_flush>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.ac_prepare */
-//   register_package<Proc, Xa_proc_ac_prepare>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_xa.ac_commit */
-//   register_package<Proc, Xa_proc_ac_commit>(XA_PROC_SCHEMA);
-// 
-//   /* dbms_trans.returning() */
-//   register_package<Proc, Trans_proc_returning>(TRANS_PROC_SCHEMA);
-// 
-//   /* dbms_trans.backfill() */
-//   register_package<Proc, Trans_proc_backfill_returning>(TRANS_PROC_SCHEMA);
-// 
-//   /* dbms_trans.returning_all() */
-//   register_package<Proc, Trans_proc_returning_all>(TRANS_PROC_SCHEMA);
-// 
-// 
-//   /* dbms_undo.trunc_status() */
-//   register_package<Proc, Proc_trunc_status>(PROC_UNDO_SCHEMA);
-//   /* dbms_undo.purge_status() */
-//   register_package<Proc, Proc_purge_status>(PROC_UNDO_SCHEMA);
-// 
-//   /* dbms_ccl.add_ccl_rule(...) */
-//   register_package<Proc, Ccl_proc_add>(CCL_PROC_SCHEMA);
-//   /* dbms_ccl.flush_ccl_rule(...) */
-//   register_package<Proc, Ccl_proc_flush>(CCL_PROC_SCHEMA);
-//   /* dbms_ccl.del_ccl_rule(...) */
-//   register_package<Proc, Ccl_proc_del>(CCL_PROC_SCHEMA);
-//   /* dbms_ccl.show_ccl_rule(...) */
-//   register_package<Proc, Ccl_proc_show>(CCL_PROC_SCHEMA);
-// 
-//   /* dbms_ccl.flush_ccl_queue(...) */
-//   register_package<Proc, Ccl_proc_flush_queue>(CCL_PROC_SCHEMA);
-//   /* dbms_ccl.show_ccl_queue(...) */
-//   register_package<Proc, Ccl_proc_show_queue>(CCL_PROC_SCHEMA);
-// 
-//   /* dbms_recycle.show_tables() */
-//   register_package<Proc, im::recycle_bin::Recycle_proc_show>(
-//       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
-//   /* dbms_recycle.purge_table() */
-//   register_package<Proc, im::recycle_bin::Recycle_proc_purge>(
-//       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
-//   /* dbms_recycle.restore_table(...) */
-//   register_package<Proc, im::recycle_bin::Recycle_proc_restore>(
-//       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
-// 
-//   /* dbms_admin.show_native_procedure() */
-//   register_package<Proc, im::Show_native_procedure_proc>(im::ADMIN_PROC_SCHEMA);
-// 
-//   /* dbms_outln.add_optimizer_outline(...) */
-//   register_package<Proc, Outline_optimizer_proc_add>(OUTLINE_PROC_SCHEMA);
-//   /* dbms_outln.add_index_outline(...) */
-//   register_package<Proc, Outline_index_proc_add>(OUTLINE_PROC_SCHEMA);
-//   /* dbms_outln.del_outline(...) */
-//   register_package<Proc, Outline_proc_del>(OUTLINE_PROC_SCHEMA);
-//   /* dbms_outln.flush_outline() */
-//   register_package<Proc, Outline_proc_flush>(OUTLINE_PROC_SCHEMA);
-//   /* dbms_outln.show_outline() */
-//   register_package<Proc, Outline_proc_show>(OUTLINE_PROC_SCHEMA);
-//   /* dbms_outln.preview_outline() */
-//   register_package<Proc, Outline_proc_preview>(OUTLINE_PROC_SCHEMA);
-// 
-//   /* dbms_trans.rollback_to_implicit_savepoint() */
-//   register_package<Proc, Trans_proc_implicit_savepoint>(TRANS_PROC_SCHEMA);
-// 
-//   /* dbms_consensus */
-//   register_package<Proc, Consensus_proc_change_leader>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_add_learner>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_add_follower>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_drop_learner>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_upgrade_learner>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_downgrade_follower>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_refresh_learner_meta>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_configure_follower>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_configure_learner>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_force_single_mode>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_force_learner_node>(
-//       CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_fix_cluster_id>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_fix_matchindex>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_show_global>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_show_local>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_show_logs>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_purge_log>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_local_purge_log>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_force_purge_log>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_force_purge_cache>(CONSENSUS_PROC_SCHEMA);
-//   register_package<Proc, Consensus_proc_drop_prefetch_channel>(
-//       CONSENSUS_PROC_SCHEMA);
-// 
-//   /** xrpc.perf_hist() */
-//   register_package<Proc, Proc_perf_hist>(XRPC_PROC_SCHEMA);
-//   /** xrpc.cmd() */
-//   register_package<Proc, Proc_cmd>(im::XRPC_PROC_SCHEMA);
-// 
-//   /** proxy.reset_db() */
-//   register_package<Proc, Proc_reset_db>(im::PROXY_PROC_SCHEMA);
-//   /** proxy.get_token() */
-//   register_package<Proc, Proc_get_token>(im::PROXY_PROC_SCHEMA);
-//   /** proxy.switch_user() */
-//   register_package<Proc, Proc_switch_user>(im::PROXY_PROC_SCHEMA);
-//   register_package<Proc, Proc_ping>(im::PROXY_PROC_SCHEMA);
-// 
-//   /* procedures: polarx.changeset_* */
-//   register_package<Proc, Changeset_proc_start>(POLARX_PROC_SCHEMA);
-//   register_package<Proc, Changeset_proc_stats>(POLARX_PROC_SCHEMA);
-//   register_package<Proc, Changeset_proc_fetch>(POLARX_PROC_SCHEMA);
-//   register_package<Proc, Changeset_proc_stop>(POLARX_PROC_SCHEMA);
-//   register_package<Proc, Changeset_proc_finish>(POLARX_PROC_SCHEMA);
-//   register_package<Proc, Changeset_proc_times>(POLARX_PROC_SCHEMA);
-// 
-// #ifdef RDS_HAVE_JEMALLOC
-//   register_package<Proc, im::Jemalloc_profile_proc>(im::JEMALLOC_PROC_SCHEMA);
-// #endif
-// 
-//   /* dbms_keyring.generate_key(...) */
-//   register_package<Proc, Proc_generate_key>(KEYRING_PROC_SCHEMA);
-//   /* dbms_keyring.current_key_id(...) */
-//   register_package<Proc, Proc_current_key_id>(KEYRING_PROC_SCHEMA);
-// 
-//   /* dbms_stat.flush_gpp() */
-//   register_package<Proc, Proc_index_stat_flush_gpp>(PROC_STAT_SCHEMA);
-// 
-//   /* dbms_stat.flush_cleanout() */
-//   register_package<Proc, Proc_flush_cleanout>(PROC_STAT_SCHEMA);
-// 
-//   /* dbms_conn.comment_connection(...) */
-//   register_package<Proc, Conn_proc_comment>(PROC_CONN_SCHEMA);
-//   /* dbms_conn.show_connection(...) */
-//   register_package<Proc, Conn_proc_show>(PROC_CONN_SCHEMA);
+  // #ifndef NDEBUG
+  //   /* The schema of dummy and dummy_2 proc */
+  //   LEX_CSTRING PROC_DUMMY_SCHEMA = {C_STRING_WITH_LEN("mysql")};
+  //   register_package<Proc, Proc_dummy>(PROC_DUMMY_SCHEMA);
+  //   register_package<Proc, Proc_dummy_2>(PROC_DUMMY_SCHEMA);
+  // #endif
+  //
+  //   /* dbms_tso.get_timestamp() */
+  //   register_package<Proc, Proc_get_timestamp>(TSO_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.find_by_xid("$gtrid", "$bqual", "$formatID") */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_find_by_xid>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.find_by_xid("$gtrid", "$bqual", "$formatID", "$uba_hint") */
+  //   register_package<Proc, komodo::Xa_proc_find_by_xid_with_hint>(
+  //     komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.prepare_with_trx_slot */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_prepare_with_trx_slot>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.send_heartbeat() */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_send_heartbeat>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.advance_gcn_no_flush() */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_advance_gcn_no_flush>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.ac_prepare */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_ac_prepare>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_xa.ac_commit */
+  //   register_package<Proc,
+  //   komodo::Xa_proc_ac_commit>(komodo::XA_PROC_SCHEMA);
+  //
+  //   /* dbms_trans.returning() */
+  //   register_package<Proc, Trans_proc_returning>(TRANS_PROC_SCHEMA);
+  //
+  //   /* dbms_trans.backfill() */
+  //   register_package<Proc, Trans_proc_backfill_returning>(TRANS_PROC_SCHEMA);
+  //
+  //   /* dbms_trans.returning_all() */
+  //   register_package<Proc, Trans_proc_returning_all>(TRANS_PROC_SCHEMA);
+  //
+  //
+  //   /* dbms_undo.trunc_status() */
+  //   register_package<Proc,
+  //   komodo::Proc_trunc_status>(komodo::PROC_UNDO_SCHEMA);
+  //   /* dbms_undo.purge_status() */
+  //   register_package<Proc,
+  //   komodo::Proc_purge_status>(komodo::PROC_UNDO_SCHEMA);
+  //
+  //   /* dbms_ccl.add_ccl_rule(...) */
+  //   register_package<Proc, Ccl_proc_add>(CCL_PROC_SCHEMA);
+  //   /* dbms_ccl.flush_ccl_rule(...) */
+  //   register_package<Proc, Ccl_proc_flush>(CCL_PROC_SCHEMA);
+  //   /* dbms_ccl.del_ccl_rule(...) */
+  //   register_package<Proc, Ccl_proc_del>(CCL_PROC_SCHEMA);
+  //   /* dbms_ccl.show_ccl_rule(...) */
+  //   register_package<Proc, Ccl_proc_show>(CCL_PROC_SCHEMA);
+  //
+  //   /* dbms_ccl.flush_ccl_queue(...) */
+  //   register_package<Proc, Ccl_proc_flush_queue>(CCL_PROC_SCHEMA);
+  //   /* dbms_ccl.show_ccl_queue(...) */
+  //   register_package<Proc, Ccl_proc_show_queue>(CCL_PROC_SCHEMA);
+  //
+  //   /* dbms_recycle.show_tables() */
+  //   register_package<Proc, im::recycle_bin::Recycle_proc_show>(
+  //       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
+  //   /* dbms_recycle.purge_table() */
+  //   register_package<Proc, im::recycle_bin::Recycle_proc_purge>(
+  //       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
+  //   /* dbms_recycle.restore_table(...) */
+  //   register_package<Proc, im::recycle_bin::Recycle_proc_restore>(
+  //       im::recycle_bin::RECYCLE_BIN_PROC_SCHEMA);
+  //
+  //   /* dbms_admin.show_native_procedure() */
+  //   register_package<Proc,
+  //   im::Show_native_procedure_proc>(im::ADMIN_PROC_SCHEMA);
+  //
+  //   /* dbms_outln.add_optimizer_outline(...) */
+  //   register_package<Proc, Outline_optimizer_proc_add>(OUTLINE_PROC_SCHEMA);
+  //   /* dbms_outln.add_index_outline(...) */
+  //   register_package<Proc, Outline_index_proc_add>(OUTLINE_PROC_SCHEMA);
+  //   /* dbms_outln.del_outline(...) */
+  //   register_package<Proc, Outline_proc_del>(OUTLINE_PROC_SCHEMA);
+  //   /* dbms_outln.flush_outline() */
+  //   register_package<Proc, Outline_proc_flush>(OUTLINE_PROC_SCHEMA);
+  //   /* dbms_outln.show_outline() */
+  //   register_package<Proc, Outline_proc_show>(OUTLINE_PROC_SCHEMA);
+  //   /* dbms_outln.preview_outline() */
+  //   register_package<Proc, Outline_proc_preview>(OUTLINE_PROC_SCHEMA);
+  //
+  //   /* dbms_trans.rollback_to_implicit_savepoint() */
+  //   register_package<Proc, Trans_proc_implicit_savepoint>(TRANS_PROC_SCHEMA);
+  //
+  //   /* dbms_consensus */
+  //   register_package<Proc,
+  //   Consensus_proc_change_leader>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_add_learner>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_add_follower>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_drop_learner>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_upgrade_learner>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_downgrade_follower>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_refresh_learner_meta>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_configure_follower>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_configure_learner>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_force_single_mode>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_force_learner_node>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_fix_cluster_id>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_fix_matchindex>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_show_global>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_show_local>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_show_logs>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_purge_log>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_local_purge_log>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_force_purge_log>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc,
+  //   Consensus_proc_force_purge_cache>(CONSENSUS_PROC_SCHEMA);
+  //   register_package<Proc, Consensus_proc_drop_prefetch_channel>(
+  //       CONSENSUS_PROC_SCHEMA);
+  //
+  //   /** xrpc.perf_hist() */
+  //   register_package<Proc, Proc_perf_hist>(XRPC_PROC_SCHEMA);
+  //   /** xrpc.cmd() */
+  //   register_package<Proc, Proc_cmd>(im::XRPC_PROC_SCHEMA);
+  //
+  //   /** proxy.reset_db() */
+  //   register_package<Proc, Proc_reset_db>(im::PROXY_PROC_SCHEMA);
+  //   /** proxy.get_token() */
+  //   register_package<Proc, Proc_get_token>(im::PROXY_PROC_SCHEMA);
+  //   /** proxy.switch_user() */
+  //   register_package<Proc, Proc_switch_user>(im::PROXY_PROC_SCHEMA);
+  //   register_package<Proc, Proc_ping>(im::PROXY_PROC_SCHEMA);
+  //
+  //   /* procedures: polarx.changeset_* */
+  //   register_package<Proc, Changeset_proc_start>(POLARX_PROC_SCHEMA);
+  //   register_package<Proc, Changeset_proc_stats>(POLARX_PROC_SCHEMA);
+  //   register_package<Proc, Changeset_proc_fetch>(POLARX_PROC_SCHEMA);
+  //   register_package<Proc, Changeset_proc_stop>(POLARX_PROC_SCHEMA);
+  //   register_package<Proc, Changeset_proc_finish>(POLARX_PROC_SCHEMA);
+  //   register_package<Proc, Changeset_proc_times>(POLARX_PROC_SCHEMA);
+  //
+  // #ifdef RDS_HAVE_JEMALLOC
+  //   register_package<Proc,
+  //   im::Jemalloc_profile_proc>(im::JEMALLOC_PROC_SCHEMA);
+  // #endif
+  //
+  //   /* dbms_keyring.generate_key(...) */
+  //   register_package<Proc, Proc_generate_key>(KEYRING_PROC_SCHEMA);
+  //   /* dbms_keyring.current_key_id(...) */
+  //   register_package<Proc, Proc_current_key_id>(KEYRING_PROC_SCHEMA);
+  //
+  //   /* dbms_stat.flush_gpp() */
+  //   register_package<Proc, Proc_index_stat_flush_gpp>(PROC_STAT_SCHEMA);
+  //
+  //   /* dbms_stat.flush_cleanout() */
+  //   register_package<Proc, Proc_flush_cleanout>(PROC_STAT_SCHEMA);
+  //
+  //   /* dbms_conn.comment_connection(...) */
+  //   register_package<Proc, Conn_proc_comment>(PROC_CONN_SCHEMA);
+  //   /* dbms_conn.show_connection(...) */
+  //   register_package<Proc, Conn_proc_show>(PROC_CONN_SCHEMA);
 }
 
 } /* namespace im */

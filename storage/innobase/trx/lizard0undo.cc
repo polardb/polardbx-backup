@@ -1041,7 +1041,8 @@ static ulint txn_undo_segment_reuse(trx_rseg_t *rseg, trx_rsegf_t *rseg_header,
   @retval	commit mark of last log header
 */
 static commit_mark_t txn_free_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                           mtr_t *mtr, rseg_stat_t *stat) {
+                                           mtr_t *mtr,
+                                           komodo::rseg_stat_t *stat) {
   trx_rsegf_t *rseg_hdr;
   page_t *undo_page;
   ulint offset;
@@ -2332,8 +2333,8 @@ bool trx_useg_verify(page_t *undo_page, const page_size_t &page_size,
 
   @retval	commit mark of log header
 */
-static commit_mark_t trx_purge_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                            rseg_stat_t *stat = nullptr) {
+static commit_mark_t trx_purge_get_last_log(
+    trx_rseg_t *rseg, fil_addr_t &addr, komodo::rseg_stat_t *stat = nullptr) {
   mtr_t mtr;
   trx_rsegf_t *rseg_hdr;
   trx_ulogf_t *log_hdr;
@@ -2382,7 +2383,7 @@ static commit_mark_t trx_purge_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
   @retval	commit mark of last log header
 */
 commit_mark_t txn_free_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                    rseg_stat_t *stat) {
+                                    komodo::rseg_stat_t *stat) {
   mtr_t mtr;
   commit_mark_t cmmt;
   ut_ad(rseg->is_txn);
@@ -2401,12 +2402,12 @@ commit_mark_t txn_free_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
  *
  * @param[in/out]	status array.
  * */
-void trx_trunc_status(std::vector<trunc_status_t> &array) {
+void trx_trunc_status(std::vector<komodo::trunc_status_t> &array) {
   mutex_enter(&undo::ddl_mutex);
   undo::spaces->s_lock();
 
   for (auto undo_space : undo::spaces->m_spaces) {
-    trunc_status_t status;
+    komodo::trunc_status_t status;
     /** 1. undo tablespace name and file size. */
     status.undo_name = undo_space->space_name();
     status.file_pages = fil_space_get_size(undo_space->id());
@@ -2416,7 +2417,7 @@ void trx_trunc_status(std::vector<trunc_status_t> &array) {
     commit_mark_t hist_cmmt, sec_cmmt, last;
     fil_addr_t addr;
     for (auto rseg : *undo_space->rsegs()) {
-      rseg_stat_t stat;
+      komodo::rseg_stat_t stat;
       /** 2. Oldest log hdr in history list */
       last = trx_purge_get_last_log(rseg, addr, &stat);
       if (last.scn < hist_cmmt.scn) {
@@ -2455,7 +2456,7 @@ void trx_trunc_status(std::vector<trunc_status_t> &array) {
  *
  * @param[in/out]	status array.
  * */
-void trx_purge_status(purge_status_t &status) {
+void trx_purge_status(komodo::purge_status_t &status) {
   status.history_length = trx_sys->rseg_history_len.load();
 
   status.current_scn = gcs_load_scn();

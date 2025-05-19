@@ -153,7 +153,7 @@ dberr_t dd_index_init_txn_desc(dict_index_t *index, trx_t *trx) {
 */
 bool dd_index_modification_visible(
     dict_index_t *index, const trx_t *trx,
-    const lizard::Snapshot_vision *snapshot_vision) {
+    const komodo::Snapshot_vision *snapshot_vision) {
   txn_rec_t rec_txn;
   ut_ad(trx);
 
@@ -310,7 +310,7 @@ void dict_index_add_sec_functional_cols(dict_index_t *new_index,
                                         expected_page_type);
 }
 
-void dd_fill_dict_index_format(const Index_policy &index_policy,
+void dd_fill_dict_index_format(const komodo::Index_policy &index_policy,
                                const dict_table_t *table, dict_index_t *index,
                                page_type_t *expected_or_real_page_type) {
   /** Promise only fill once. */
@@ -373,24 +373,24 @@ void dd_write_index_format(dd::Properties *options, const dict_index_t *index) {
   /* ut_a(!dd_index_options_has_ift(options)); */
 
   if (index->is_gstored()) {
-    format |= IFT_GPP;
+    format |= komodo::IFT_GPP;
   }
 
-  options->set(OPTION_IFT, format);
+  options->set(komodo::OPTION_IFT, format);
 }
 
 void dd_copy_index_format(dd::Properties &new_dd_options,
                           const dd::Properties &old_dd_options) {
   ulonglong format = 0;
 
-  ut_a(!new_dd_options.exists(OPTION_IFT));
+  ut_a(!new_dd_options.exists(komodo::OPTION_IFT));
 
-  if (!old_dd_options.exists(OPTION_IFT)) {
+  if (!old_dd_options.exists(komodo::OPTION_IFT)) {
     return;
   }
 
-  old_dd_options.get(OPTION_IFT, &format);
-  new_dd_options.set(OPTION_IFT, format);
+  old_dd_options.get(komodo::OPTION_IFT, &format);
+  new_dd_options.set(komodo::OPTION_IFT, format);
 }
 
 /**
@@ -402,28 +402,28 @@ void dd_exchange_index_format(dd::Properties &part_dd_options,
                               dd::Properties &swap_dd_options) {
   ulonglong part_format = 0;
   ulonglong swap_format = 0;
-  if (part_dd_options.exists(OPTION_IFT)) {
-    part_dd_options.get(OPTION_IFT, &part_format);
+  if (part_dd_options.exists(komodo::OPTION_IFT)) {
+    part_dd_options.get(komodo::OPTION_IFT, &part_format);
   }
-  if (swap_dd_options.exists(OPTION_IFT)) {
-    swap_dd_options.get(OPTION_IFT, &swap_format);
+  if (swap_dd_options.exists(komodo::OPTION_IFT)) {
+    swap_dd_options.get(komodo::OPTION_IFT, &swap_format);
   }
-  part_dd_options.set(OPTION_IFT, swap_format);
-  swap_dd_options.set(OPTION_IFT, part_format);
+  part_dd_options.set(komodo::OPTION_IFT, swap_format);
+  swap_dd_options.set(komodo::OPTION_IFT, part_format);
 }
 
 bool dd_table_options_has_fba(const dd::Properties *options) {
   bool fba = false;
 
-  if (options->exists(TABLE_OPTION_FBA)) {
-    options->get(TABLE_OPTION_FBA, &fba);
+  if (options->exists(komodo::TABLE_OPTION_FBA)) {
+    options->get(komodo::TABLE_OPTION_FBA, &fba);
     return fba;
   } else {
     return false;
   }
 }
 
-void dd_fill_dict_table_fba(const Table_policy &table_policy,
+void dd_fill_dict_table_fba(const komodo::Table_policy &table_policy,
                             dict_table_t *table) {
   /** Promise only fill once. */
   ut_a(table->is_2pp == false);
@@ -442,7 +442,7 @@ template <typename Table>
 void dd_write_table_fba(const dict_table_t *table, Table *dd_table) {
   if (!dd_table_is_partitioned(dd_table->table()) ||
       dd_part_is_first(reinterpret_cast<dd::Partition *>(dd_table))) {
-    dd_table->table().options().set(TABLE_OPTION_FBA, table->is_2pp);
+    dd_table->table().options().set(komodo::TABLE_OPTION_FBA, table->is_2pp);
   }
 }
 
@@ -457,7 +457,7 @@ void dd_copy_table_fba(const Table &old_dd_tab, Table &new_dd_tab) {
   if (!dd_table_is_partitioned(new_dd_tab.table()) ||
       dd_part_is_first(reinterpret_cast<dd::Partition *>(&new_dd_tab))) {
     new_dd_tab.table().options().set(
-        TABLE_OPTION_FBA,
+        komodo::TABLE_OPTION_FBA,
         dd_table_options_has_fba(&old_dd_tab.table().options()));
   }
 }
@@ -476,16 +476,16 @@ void dd_exchange_table_fba(dd::Properties &part_dd_options,
                            dd::Properties &swap_dd_options) {
   bool part_fba = false;
   bool swap_fba = false;
-  if (part_dd_options.exists(TABLE_OPTION_FBA)) {
-    part_dd_options.get(TABLE_OPTION_FBA, &part_fba);
+  if (part_dd_options.exists(komodo::TABLE_OPTION_FBA)) {
+    part_dd_options.get(komodo::TABLE_OPTION_FBA, &part_fba);
   }
 
-  if (swap_dd_options.exists(TABLE_OPTION_FBA)) {
-    swap_dd_options.get(TABLE_OPTION_FBA, &swap_fba);
+  if (swap_dd_options.exists(komodo::TABLE_OPTION_FBA)) {
+    swap_dd_options.get(komodo::TABLE_OPTION_FBA, &swap_fba);
   }
 
-  part_dd_options.set(TABLE_OPTION_FBA, swap_fba);
-  swap_dd_options.set(TABLE_OPTION_FBA, part_fba);
+  part_dd_options.set(komodo::TABLE_OPTION_FBA, swap_fba);
+  swap_dd_options.set(komodo::TABLE_OPTION_FBA, part_fba);
 }
 
 /** Judge legacy fil page type that will be stored.
@@ -851,12 +851,12 @@ bool lizard_dict_index_check(const dict_index_t *index, bool check_table) {
 bool validate_dd_index_format_match(const dd::Properties &options,
                                     const dict_index_t *index) {
   ulonglong format = 0;
-  if (options.exists(OPTION_IFT)) {
-    options.get(OPTION_IFT, &format);
+  if (options.exists(komodo::OPTION_IFT)) {
+    options.get(komodo::OPTION_IFT, &format);
   }
-  /* 1. IFT_GPP */
-  if (((format & IFT_GPP) && !index->is_gstored()) ||
-      (!(format & IFT_GPP) && index->is_gstored())) {
+  /* 1. komodo::IFT_GPP */
+  if (((format & komodo::IFT_GPP) && !index->is_gstored()) ||
+      (!(format & komodo::IFT_GPP) && index->is_gstored())) {
     return true;
   }
   /* 2. TODO */

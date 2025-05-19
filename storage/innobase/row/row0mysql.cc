@@ -43,7 +43,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <vector>
 
 #include "btr0sea.h"
-#include "dd/lizard_policy_types.h"
+#include "dd/komodo0dd0policy0types.h"
 #include "ddl0ddl.h"
 #include "dict0boot.h"
 #include "dict0crea.h"
@@ -2790,7 +2790,7 @@ dberr_t row_create_table_for_mysql(dict_table_t *&table,
                                    const char *compression,
                                    const HA_CREATE_INFO *create_info,
                                    trx_t *trx, mem_heap_t *heap,
-                                   const lizard::Ha_table_hint *table_hint,
+                                   const komodo::Dict_table_hint *table_hint,
                                    const dd::Table *old_dd_tab) {
   dberr_t err;
 
@@ -2831,7 +2831,7 @@ dberr_t row_create_table_for_mysql(dict_table_t *&table,
   }
 
   lizard::dd_fill_dict_table_fba(
-      lizard::ha_ddl_create_table_policy(table_hint, table, old_dd_tab), table);
+      lizard::ha_ddl_invoke_table_policy(table_hint, table, old_dd_tab), table);
 
   bool free_heap = false;
   if (heap == nullptr) {
@@ -2951,8 +2951,8 @@ dberr_t row_create_index_for_mysql(
                                              index columns, which are
                                              then checked for not being too
                                              large. */
-    const lizard::Ha_index_hint *index_hint, /*!< in: ddl index hints */
-    const lizard::Ha_table_hint *table_hint, /*!< in: ddl table hints */
+    const komodo::Dict_index_hint *index_hint, /*!< in: ddl index hints */
+    const komodo::Dict_table_hint *table_hint, /*!< in: ddl table hints */
     dict_table_t *handler /*!< in/out: table handler. */) {
   dberr_t err;
   ulint i;
@@ -3008,7 +3008,7 @@ dberr_t row_create_index_for_mysql(
 
   page_type_t expected_page_type;
   lizard::dd_fill_dict_index_format(
-      lizard::ha_ddl_create_index_policy(index_hint, table, index), table,
+      lizard::ha_ddl_invoke_index_policy(index_hint, table, index), table,
       index, &expected_page_type);
 
   /* For temp-table we avoid insertion into SYSTEM TABLES to

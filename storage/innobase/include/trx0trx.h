@@ -64,7 +64,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0trx.h"
 #include "lizard0undo0types.h"
 
+namespace komodo {
 class XA_specification;
+}
 
 // Forward declaration
 struct mtr_t;
@@ -1193,7 +1195,7 @@ struct trx_t {
   xa_desc_t xa_desc;
 
   /** XA specification interpreted from TC log when recovery. */
-  XA_specification *xa_spec;
+  komodo::XA_specification *xa_spec;
 
   /** Commit cleanout cursors */
   lizard::Commit_cleanout *cleanout;

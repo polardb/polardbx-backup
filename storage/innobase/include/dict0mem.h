@@ -81,7 +81,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0data0types.h"
 #include "lizard0txn.h"
 
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/transaction/komodo0snapshot.h"
 
 /* Forward declaration. */
 struct ib_rbt_t;
@@ -1396,7 +1396,7 @@ struct dict_index_t {
   /** Check whether index can be used by transaction
   @param[in] trx                transaction*/
   bool is_usable(const trx_t *trx,
-                 const lizard::Snapshot_vision *snapshot_vision);
+                 const komodo::Snapshot_vision *snapshot_vision);
 
   /** Check whether index has any instantly added columns.
   Possible only if table has INSTANT ADD columns and is upgraded.

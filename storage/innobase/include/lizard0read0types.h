@@ -63,7 +63,7 @@ typedef ib_mutex_t VisionListMutex;
 class Vision {
  public:
   Vision();
-  Vision(Snapshot_vision *);
+  Vision(komodo::Snapshot_vision *);
   virtual ~Vision() {}
 
  private:
@@ -173,14 +173,14 @@ class Vision {
   /** Reset as initialzed values */
   void reset();
 
-  void store_snapshot_vision(const Snapshot_vision *v) {
+  void store_snapshot_vision(const komodo::Snapshot_vision *v) {
     ut_ad(v->is_vision());
     m_snapshot_vision = v;
   }
 
   void release_snapshot_vision() { m_snapshot_vision = nullptr; }
 
-  const Snapshot_vision *snapshot_vision() const { return m_snapshot_vision; }
+  const komodo::Snapshot_vision *snapshot_vision() const { return m_snapshot_vision; }
 
   void xa_refresh(trx_t *trx);
 
@@ -226,7 +226,7 @@ class Vision {
   bool m_active;
 
   /** Snapshot vision used for asof query. */
-  const Snapshot_vision *m_snapshot_vision;
+  const komodo::Snapshot_vision *m_snapshot_vision;
 
   /** Xa vision used for transaction group. */
   Xa_vision m_xa_vision;

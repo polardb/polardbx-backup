@@ -35,7 +35,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0gcs0hist.h"
 #include "lizard0gcs.h"
 #include "sql/sql_class.h"
-#include "sql/lizard/lizard_snapshot.h"
+
+
+#include "sql/transaction/komodo0snapshot.h"
 
 
 /* To get current session thread default THD */
@@ -118,7 +120,7 @@ int convert_timestamp_to_scn(THD *thd, utc_t utc, scn_t *scn) {
   @return           snapshot_vision if has,
                     nullptr if hasn't
 */
-const lizard::Snapshot_vision *row_prebuilt_get_snapshot_vision(
+const komodo::Snapshot_vision *row_prebuilt_get_snapshot_vision(
     const row_prebuilt_t *prebuilt) {
   TABLE *mysql_table;
   mysql_table = prebuilt->m_mysql_table;
@@ -139,7 +141,7 @@ const lizard::Snapshot_vision *row_prebuilt_get_snapshot_vision(
                                 DB_AS_OF_TABLE_DEF_CHANGED, DB_SNAPSHOT_TOO_OLD
 */
 dberr_t row_prebuilt_bind_flashback_query(row_prebuilt_t *prebuilt) {
-  const Snapshot_vision *snapshot_vision = nullptr;
+  const komodo::Snapshot_vision *snapshot_vision = nullptr;
   ut_ad(prebuilt);
 
   /* forbid as-of query */

@@ -24,24 +24,24 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_sql_class.h
+/** @file sql/komodo0sql0class.h
 
-  lizard sql class.
+  komdo sql class.
 
   Created 2024-07-24 by Jiyang.zhang
  *******************************************************/
 
-#ifndef SQL_LIZARD_SQL_CLASS_INCLUDED
-#define SQL_LIZARD_SQL_CLASS_INCLUDED
+#ifndef komodo0sql0class_h
+#define komodo0sql0class_h 
 
 #include "my_inttypes.h"
+#include "komodo0service.h"
 
-#include "sql/lizard/lizard_service.h"
-#include "sql/xa/lizard_cmmt_policy.h"
+#include "sql/xa/komodo0cmmt0policy.h"
 
 class THD;
 
-namespace lizard {
+namespace komodo {
 
 /** Transaction policy state which included query policy and commit policy */
 class Transaction_policy_state {
@@ -87,6 +87,6 @@ class Implicit_trans_policy_guard {
   Transaction_policy_state m_state;
 };
 
-}  // namespace lizard
+}  // namespace komodo
 
 #endif

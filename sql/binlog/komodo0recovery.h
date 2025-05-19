@@ -24,23 +24,23 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard0recovery.h
+/** @file sql/komodo0recovery.h
  
   Transaction coordinator log recovery
 
   Created 2023-06-14 by Jianwei.zhao
  *******************************************************/
 
-#ifndef SQL_BINLOG_LIZARD0RECOVERY_H
-#define SQL_BINLOG_LIZARD0RECOVERY_H
+#ifndef komodo0recovery_h
+#define komodo0recovery_h
 
 #include "sql/mem_root_allocator.h"
-#include "sql/binlog/binlog_xa_specification.h"
+#include "sql/binlog/komodo0binlog0xa0specification.h"
 #include "sql/xa.h"
 
-#include "sql/lizard0handler.h"
+#include "sql/komodo0handler.h"
 
-namespace binlog {
+namespace komodo {
 
 constexpr uint32_t XA_SPEC_RECOVERY_SERVER_VERSION_REQUIRED = 80032;
 
@@ -57,10 +57,11 @@ class XA_spec_recovery {
 
  private:
   MEM_ROOT *m_mem_root;
-  XA_spec_list m_spec_list;
+  komodo::XA_spec_list m_spec_list;
 };
 
 void log_gtid_set(Gtid_set *gtid_set, bool need_lock, const char *title);
 
-}  // namespace binlog
+}  // namespace komodo
+
 #endif

@@ -978,15 +978,15 @@ MySQL clients support the protocol:
 #include "sql/srv_session.h"
 #include "sql/common/reload.h"
 
-#include "sql/binlog/lizard0recovery.h"
+#include "sql/binlog/komodo0recovery.h"
 
 #include "sql/dd/recycle_bin/dd_recycle.h"
 #include "sql/recycle_bin/recycle.h"
 #include "sql/recycle_bin/recycle_scheduler.h"
 #include "sql/recycle_bin/recycle_table.h"
 
-#include "sql/lizard/lizard_hb_freezer.h"
-#include "sql/xa/lizard_xa_trx.h"
+#include "sql/xa/komodo0xa0trx.h"
+#include "sql/transaction/komodo0hb0freezer.h"
 
 using std::max;
 using std::min;
@@ -7908,7 +7908,7 @@ int mysqld_main(int argc, char **argv)
     // Initialize executed_gtids from mysql.gtid_executed table.
     if (gtid_state->read_gtid_executed_from_table() == -1) unireg_abort(1);
 
-    binlog::log_gtid_set(
+    komodo::log_gtid_set(
         const_cast<Gtid_set *>(gtid_state->get_executed_gtids()), true,
         "Gtid_in_table");
   }
@@ -7968,8 +7968,8 @@ int mysqld_main(int argc, char **argv)
       executed_gtids->add_gtid_set(&gtids_in_binlog_not_in_table);
     }
 
-    binlog::log_gtid_set(&gtids_in_binlog, false, "Gtid_in_binlog");
-    binlog::log_gtid_set(&gtids_in_binlog_not_in_table, false,
+    komodo::log_gtid_set(&gtids_in_binlog, false, "Gtid_in_binlog");
+    komodo::log_gtid_set(&gtids_in_binlog_not_in_table, false,
                          "Gtid_in_binlog_not_in_table");
 
     /* gtids_only_in_table= executed_gtids - gtids_in_binlog */
@@ -8177,7 +8177,7 @@ int mysqld_main(int argc, char **argv)
 
   im::statement_outline_init(opt_initialize);
 
-  lizard::init_server_start_time_for_txn();
+  komodo::init_server_start_time_for_txn();
 
   (void)RUN_HOOK(server_state, after_recovery, (nullptr));
 
@@ -11167,7 +11167,7 @@ static int get_options(int *argc_ptr, char ***argv_ptr) {
   read_only = super_read_only ? super_read_only : read_only;
   opt_readonly = read_only;
 
-  lizard::opt_no_heartbeat_freeze = lizard::no_heartbeat_freeze;
+  komodo::opt_no_heartbeat_freeze = komodo::no_heartbeat_freeze;
   return 0;
 }
 

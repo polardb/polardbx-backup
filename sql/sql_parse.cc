@@ -186,14 +186,14 @@
 #endif /* WITH_LOCK_ORDER */
 #include "ppi/ppi_statement.h"
 
-#include "sql/xa/lizard_xa_trx.h"
 #include "sql/ccl/ccl.h"
-#include "sql/recycle_bin/recycle.h"
-#include "sql/recycle_bin/recycle_parse.h"
+#include "sql/komodo0sql0class.h"
 #include "sql/outline/outline_digest.h"
 #include "sql/outline/outline_interface.h"
-#include "sql/lizard/lizard_hb_freezer.h"
-#include "sql/lizard_sql_class.h"
+#include "sql/recycle_bin/recycle.h"
+#include "sql/recycle_bin/recycle_parse.h"
+#include "sql/transaction/komodo0hb0freezer.h"
+#include "sql/xa/komodo0xa0trx.h"
 
 namespace resourcegroups {
 class Resource_group;
@@ -3329,7 +3329,7 @@ int mysql_execute_command(THD *thd, bool first_level) {
   */
   if (stmt_causes_implicit_commit(thd, CF_IMPLICIT_COMMIT_BEGIN)) {
     /** Implicit Commit might reset all lizard THD vars. Backup and restore it. */
-    lizard::Implicit_trans_policy_guard guard(thd);
+    komodo::Implicit_trans_policy_guard guard(thd);
     /*
       Note that this should never happen inside of stored functions
       or triggers as all such statements prohibited there.
@@ -3473,9 +3473,9 @@ int mysql_execute_command(THD *thd, bool first_level) {
     until we have the MDL, and LOCK TABLE could massively delay this.
   */
 
-  lizard::simulate_snapshot_clause(thd, all_tables);
+  komodo::simulate_snapshot_clause(thd, all_tables);
 
-  if (lizard::cn_heartbeat_timeout_freeze_updating(lex)) {
+  if (komodo::cn_heartbeat_timeout_freeze_updating(lex)) {
     goto error;
   }
 

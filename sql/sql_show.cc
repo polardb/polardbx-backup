@@ -2583,9 +2583,9 @@ static void store_key_options(THD *thd, String *packet, TABLE *table,
     }
 
     if (for_show_secondary_engine_attribute &&
-        !key_info->se_attr_hint.not_found()) {
+        !key_info->se_attrs.not_found()) {
       packet->append(STRING_WITH_LEN(" /*!80021 SECONDARY_ENGINE_ATTRIBUTE '"));
-      packet->append(key_info->se_attr_hint.to_string());
+      packet->append(key_info->se_attrs.to_string());
       packet->append(STRING_WITH_LEN("' */"));
     }
   }

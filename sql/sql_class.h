@@ -113,14 +113,14 @@
 
 #include "ppi/ppi_statement.h"
 
-#include "sql/lizard/lizard_service.h"  // gcn_t, struct MyVisionGCN...
+#include "komodo0service.h"  // gcn_t, struct MyVisionGCN...
 #include "sql/trans_proc/returning_parse.h"
 
 #include "sql/ccl/ccl.h"
 #include "sql/ccl/ccl_interface.h"
 
-#include "sql/xa/lizard_cmmt_policy.h"
-#include "sql/lizard_sql_class.h"
+#include "sql/xa/komodo0cmmt0policy.h"
+#include "sql/komodo0sql0class.h"
 
 namespace im {
 namespace recycle_bin {
@@ -2044,7 +2044,7 @@ class THD : public MDL_context_owner,
     /// Transaction state data.
     Transaction_state m_trx_state;
 
-    lizard::Transaction_policy_state m_policy_state;
+    komodo::Transaction_policy_state m_policy_state;
 
    private:
     Attachable_trx(const Attachable_trx &);
@@ -4770,7 +4770,7 @@ class THD : public MDL_context_owner,
  public:
   MyVisionGCN owned_vision_gcn;
 
-  lizard::Commit_policy_ctx cpolicy_ctx;
+  komodo::Commit_policy_ctx cpolicy_ctx;
 
   void reset_trans_policy() {
     variables.innodb_snapshot_gcn = GCN_NULL;

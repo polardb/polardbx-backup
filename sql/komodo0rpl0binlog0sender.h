@@ -24,15 +24,15 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_rpl_binlog_sender.h
+/** @file sql/komodo0rpl0binlog0sender.h
 
   Replication binlog sender.
 
   Created 2023-07-11 by Jiyang.zhang
  *******************************************************/
 
-#ifndef DEFINED_LIZARD_RPL_BINLOG_SENDER
-#define DEFINED_LIZARD_RPL_BINLOG_SENDER
+#ifndef komodo0rpl0binlog0sender_h
+#define komodo0rpl0binlog0sender_h
 
 #include <vector>
 
@@ -41,7 +41,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 class Binlog_sender;
 
-namespace lizard {
+namespace komodo {
+
 class Delay_binlog_sender {
  public:
   Delay_binlog_sender(Binlog_sender *target)
@@ -108,6 +109,6 @@ class Delay_binlog_sender {
   std::array<Event_packet_ctx, 2> m_events;
 };
 
-}  // namespace lizard
+}  // namespace komodo
 
 #endif // DEFINED_LIZARD_RPL_BINLOG_SENDER

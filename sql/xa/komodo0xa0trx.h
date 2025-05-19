@@ -1,38 +1,48 @@
-/* Copyright (c) 2008, 2024, Alibaba and/or its affiliates. All rights reserved.
+/*****************************************************************************
 
-  This program is free software; you can redistribute it and/or modify
-  it under the terms of the GNU General Public License, version 2.0,
-  as published by the Free Software Foundation.
+Copyright (c) 2013, 2024, Alibaba and/or its affiliates. All Rights Reserved.
 
-  This program is also distributed with certain software (including
-  but not limited to OpenSSL) that is licensed under separate terms,
-  as designated in a particular file or component or in included license
-  documentation.  The authors of MySQL hereby grant you an additional
-  permission to link the program and your derivative works with the
-  separately licensed software that they have included with MySQL.
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 2.0, as published by the
+Free Software Foundation.
 
-  This program is distributed in the hope that it will be useful,
-  but WITHOUT ANY WARRANTY; without even the implied warranty of
-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-  GNU General Public License, version 2.0, for more details.
+This program is also distributed with certain software (including but not
+limited to OpenSSL) that is licensed under separate terms, as designated in a
+particular file or component or in included license documentation. The authors
+of MySQL hereby grant you an additional permission to link the program and
+your derivative works with the separately licensed software that they have
+included with MySQL.
 
-  You should have received a copy of the GNU General Public License
-  along with this program; if not, write to the Free Software
-  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License, version 2.0,
+for more details.
 
-#ifndef LIZARD_XA_TRX_INCUDED
-#define LIZARD_XA_TRX_INCUDED
+You should have received a copy of the GNU General Public License along with
+this program; if not, write to the Free Software Foundation, Inc.,
+51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
-#include "sql/lizard_binlog.h"
-#include "sql/lizard/lizard_service.h"
+*****************************************************************************/
+
+/** @file sql/xa/komodo0xa0trx.h
+ Komodo xa transaction.
+
+ Created 2024-06-05 by zanye
+ *******************************************************/
+
+#ifndef komodo0xa0trx_h
+#define komodo0xa0trx_h
+
+#include "sql/komodo0binlog.h"
 #include "sql/xa.h"
+
+#include "komodo0service.h"
 
 class THD;
 class TC_LOG;
 struct LEX;
 
-namespace lizard {
-namespace xa {
+namespace komodo {
 
 /**
   Apply for a readwrite transaction specially for external xa through allocating
@@ -79,12 +89,11 @@ extern void ac_proposal_gcn(THD *thd);
 */
 extern void search_trx_info(xid_t *xid, MyXAInfo *info,
                             const slot_ptr_t slot_ptr_hint);
-}  // namespace xa
 
 /** init server_start_time_for_txn, so the TXN can be kept for a while after
 restart instance. */
 extern void init_server_start_time_for_txn();
 
-}  // namespace lizard
+}  // namespace komodo
 
 #endif // XA_TRX_INCUDED

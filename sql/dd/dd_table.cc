@@ -50,7 +50,7 @@
 #include "sql/dd/impl/system_registry.h"       // dd::System_tables
 #include "sql/dd/impl/tables/dd_properties.h"  // dd::tables:.DD_properties
 #include "sql/dd/impl/utils.h"                 // dd::escape
-#include "sql/dd/lizard_policy_types.h"
+#include "sql/dd/komodo0dd0policy0types.h"
 #include "sql/dd/performance_schema/init.h"    // performance_schema::
                                                //   set_PS_version_for_table
 #include "sql/create_field.h"
@@ -1071,7 +1071,7 @@ static void fill_dd_indexes_from_keyinfo(
     idx_obj->set_engine_attribute(key->engine_attribute);
     idx_obj->set_secondary_engine_attribute(key->secondary_engine_attribute);
     assert(key->secondary_engine_attribute.length == 0);
-    idx_obj->set_se_attr_hint(key->se_attr_hint);
+    idx_obj->set_se_attrs(key->se_attrs);
     //
     // Set options
     //
@@ -2314,19 +2314,19 @@ static bool get_se_private_data(THD *thd, dd::Table *tab_obj) {
       tbl_props->get(options_ss.str().c_str(), &options_raw);
       std::unique_ptr<dd::Properties> options(
           Properties::parse_properties(options_raw));
-      if (options->exists(lizard::OPTION_IFT)) {
-        options->get(lizard::OPTION_IFT, &IFT_option);
+      if (options->exists(komodo::OPTION_IFT)) {
+        options->get(komodo::OPTION_IFT, &IFT_option);
       }
       assert(
           DBUG_EVALUATE_IF("allow_dd_tables_have_gpp", true, IFT_option == 0));
-      idx->options().set(lizard::OPTION_IFT, IFT_option);
+      idx->options().set(komodo::OPTION_IFT, IFT_option);
     }
 
     /* Check dd table not contains panda */
-    if (idx->se_private_data().exists(lizard::PAGE_TYPE_STR)) {
+    if (idx->se_private_data().exists(komodo::PAGE_TYPE_STR)) {
       uint16_t page_type = 0;
-      idx->se_private_data().get(lizard::PAGE_TYPE_STR, &page_type);
-      assert(page_type != lizard::PANDA_PAGE_TYPE);
+      idx->se_private_data().get(komodo::PAGE_TYPE_STR, &page_type);
+      assert(page_type != komodo::PANDA_PAGE_TYPE);
     }
 
     // Assign the same tablespace id for the indexes as for the table.

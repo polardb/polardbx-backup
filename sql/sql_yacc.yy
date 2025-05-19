@@ -12474,9 +12474,9 @@ opt_table_snapshot_alias:
         | AS OF_SYM scn_or_timestamp_or_gcn AS ident { $$ = {to_lex_cstring($5), $3}; }
 
 scn_or_timestamp_or_gcn:
-          TIMESTAMP_SYM expr { $$ = NEW_PTN lizard::Snapshot_time_hint($2); }
-        | SCN_SYM expr { $$ = NEW_PTN lizard::Snapshot_scn_hint($2); }
-        | GCN_SYM expr { $$ = NEW_PTN lizard::Snapshot_gcn_hint($2); };
+          TIMESTAMP_SYM expr { $$ = NEW_PTN komodo::Snapshot_time_hint($2); }
+        | SCN_SYM expr { $$ = NEW_PTN komodo::Snapshot_scn_hint($2); }
+        | GCN_SYM expr { $$ = NEW_PTN komodo::Snapshot_gcn_hint($2); };
 
 opt_all:
           /* empty */

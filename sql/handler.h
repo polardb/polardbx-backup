@@ -71,8 +71,8 @@
 #include "thr_lock.h"            // thr_lock_type
 #include "typelib.h"
 
+#include "sql/komodo0handler.h"
 #include "sql/sql_statistics_common.h"  // Stats_data
-#include "sql/lizard0handler.h"	
 
 class Alter_info;
 class Create_field;
@@ -1464,10 +1464,10 @@ enum xa_status_code {
 };
 
 typedef xa_status_code (*commit_by_xid_t)(handlerton *hton, XID *xid,
-                                          XA_specification *spec);
+                                          komodo::XA_specification *spec);
 
 typedef xa_status_code (*rollback_by_xid_t)(handlerton *hton, XID *xid,
-                                            XA_specification *xa_spec);
+                                            komodo::XA_specification *xa_spec);
 
 /**
   Instructs the storage engine to mark the externally coordinated
@@ -1475,7 +1475,7 @@ typedef xa_status_code (*rollback_by_xid_t)(handlerton *hton, XID *xid,
   TC.
  */
 using set_prepared_in_tc_by_xid_t =
-    xa_status_code (*)(handlerton *hton, XID *xid, XA_specification *xa_spec);
+    xa_status_code (*)(handlerton *hton, XID *xid, komodo::XA_specification *xa_spec);
 
 /**
   Create handler object for the table in the storage engine.
@@ -3515,7 +3515,7 @@ class Alter_inplace_info {
   */
   const char *unsupported_reason;
 
-  lizard::Ha_var_hint *var_hint;
+  komodo::dd_var_options_t *var_options;
 
   Alter_inplace_info(HA_CREATE_INFO *create_info_arg,
                      Alter_info *alter_info_arg, bool error_if_not_empty_arg,
@@ -3542,7 +3542,7 @@ class Alter_inplace_info {
         online(false),
         handler_trivial_ctx(0),
         unsupported_reason(nullptr),
-        var_hint(nullptr) {}
+        var_options(nullptr) {}
 
   ~Alter_inplace_info() { destroy(handler_ctx); }
 
@@ -7305,7 +7305,7 @@ int ha_rollback_trans(THD *thd, bool all);
 */
 int ha_recover(Xid_commit_list *commit_list = nullptr,
                Xa_state_list *xa_state_list = nullptr,
-               XA_spec_list *spec_list = nullptr);
+               komodo::XA_spec_list *spec_list = nullptr);
 
 /**
   Perform SE-specific cleanup after recovery of transactions.

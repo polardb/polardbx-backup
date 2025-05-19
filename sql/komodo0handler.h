@@ -24,31 +24,28 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard0handler.h
+/** @file sql/komodo0handler.h
 
   Transaction coordinator recovery xa specification.
 
   Created 2023-06-14 by Jianwei.zhao
  *******************************************************/
 
-#ifndef SQL_LIZARD0HANDLER_H
-#define SQL_LIZARD0HANDLER_H
+#ifndef komodo0handler_h
+#define komodo0handler_h
 
+#include "sql_string.h"
 #include "sql/mem_root_allocator.h"
 #include "sql/xa.h"
-#include "sql/xa/lizard_xa_trx.h"
 
-#include "sql/xa_specification.h"
-#include "sql_string.h"
+#include "komodo0service.h"
+#include "sql/xa/komodo0xa0specification.h"
+#include "sql/xa/komodo0xa0trx.h"
 
 #include "sql/package/gpp_stat.h"
-#include "sql/lizard/lizard_service.h"
 
 class THD;
-
-namespace im {
-struct Undo_purge_show_result;
-}  // namespace im
+namespace komodo {
 
 class XA_spec_list {
  public:
@@ -104,6 +101,8 @@ class XA_spec_list {
   State_map m_state_map;
 };
 
+}  // namespace komodo
+
 /**------------------------------------------------------------*/
 /** Extension interface of handler singleton. */
 /**------------------------------------------------------------*/
@@ -131,8 +130,8 @@ typedef bool (*search_trx_by_xid_with_hint_t)(const XID *xid, MyXAInfo *info,
 typedef int (*convert_timestamp_to_scn_t)(THD *thd, utc_t utc,
                                           scn_t *scn);
 
-typedef void (*trunc_status_t)(std::vector<lizard::trunc_status_t> &array);
-typedef void (*purge_status_t)(lizard::purge_status_t &status);
+typedef void (*trunc_status_t)(std::vector<komodo::trunc_status_t> &array);
+typedef void (*purge_status_t)(komodo::purge_status_t &status);
 
 typedef void (*flush_gpp_stat_t)();
 
@@ -143,10 +142,10 @@ typedef bool (*trx_slot_check_retention_t)();
 template <typename T>
 using search_up_limit_tid_t = trx_id_t (*)(const T *lhs);
 
-namespace lizard {
+namespace komodo {
 class Snapshot_scn_vision;
 class Snapshot_gcn_vision;
-}  // namespace lizard
+}  // namespace komodo
 
 /** Extension structure of handlerton */
 struct handlerton_ext {
@@ -164,9 +163,9 @@ struct handlerton_ext {
   search_trx_by_xid_t search_rollback_background_trx_by_xid;
   search_trx_by_xid_with_hint_t search_history_trx_by_xid;
   convert_timestamp_to_scn_t convert_timestamp_to_scn;
-  search_up_limit_tid_t<lizard::Snapshot_scn_vision>
+  search_up_limit_tid_t<komodo::Snapshot_scn_vision>
       search_up_limit_tid_for_scn;
-  search_up_limit_tid_t<lizard::Snapshot_gcn_vision>
+  search_up_limit_tid_t<komodo::Snapshot_gcn_vision>
       search_up_limit_tid_for_gcn;
   trunc_status_t trunc_status;
   purge_status_t purge_status;

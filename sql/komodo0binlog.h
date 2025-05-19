@@ -24,19 +24,22 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_binlog.h
+/** @file sql/komodo0binlog.h
 
-  Binlog behaviours related to lizard system.
+  Binlog behaviours related to komodo lizard system.
 
   Created 2023-06-20 by Jianwei.zhao
  *******************************************************/
 
-#ifndef LIZARD_BINLOG_H
-#define LIZARD_BINLOG_H
+#ifndef komodo0binlog_h
+#define komodo0binlog_h
 
 class THD;
 class Binlog_event_writer;
 
+namespace komodo {
+
+// Wether to write gcn event.
 extern bool opt_gcn_write_event;
 
 class Gcn_manager {
@@ -55,8 +58,6 @@ class Gcn_manager {
   Gcn_manager(Gcn_manager &&) = default;
 };
 
-namespace lizard {
-namespace xa {
 /**
   Like binlog_start_trans_and_stmt. The difference is:
 
@@ -65,7 +66,7 @@ namespace xa {
   deterministically.
 */
 int binlog_start_trans(THD *thd);
-}
-}  // namespace lizard
+
+}  // namespace komodo
 
 #endif

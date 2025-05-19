@@ -71,11 +71,10 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0undo.h"
 #include "lizard0xa.h"
 #include "lizard0undo0retent.h"
-
 #include "lizard0erase.h"
-#include "sql/lizard/lizard_service.h"
 
-#include "sql/lizard/lizard_hb_freezer.h"
+#include "komodo0service.h"
+#include "sql/transaction/komodo0hb0freezer.h"
 
 /** Maximum allowable purge history length.  <=0 means 'infinite'. */
 ulong srv_max_purge_lag = 0;
@@ -2272,7 +2271,7 @@ void Purge_groups_t::distribute_if_needed() {
     return &trx_purge_blocked_rec;
   }
 
-  if (lizard::hb_freezer_determine_freeze()) {
+  if (komodo::hb_freezer_determine_freeze()) {
     return &trx_purge_blocked_rec;
   }
 

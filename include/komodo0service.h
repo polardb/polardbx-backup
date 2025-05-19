@@ -24,8 +24,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-#ifndef LIZARD_LIZARD_SERVICE_TYPES_INCLUDED
-#define LIZARD_LIZARD_SERVICE_TYPES_INCLUDED
+/** @file include/komodo0service.h
+ Komodo service layer types.
+
+ Created 2024-06-05 by zanye
+ *******************************************************/
+
+#ifndef komodo0service_h
+#define komodo0service_h
 
 #include "storage/innobase/include/lizard0gcs0service.h"
 #include "storage/innobase/include/lizard0trx0service.h"
@@ -132,20 +138,9 @@ const MyXAInfo MY_XA_INFO_FORGET(XA_status::NOTSTART_OR_FORGET);
 
 const MyXAInfo MY_XA_INFO_NOT_SUPPORT(XA_status::NOT_SUPPORT);
 
-namespace lizard {
-namespace xa {
-
-enum Transaction_state {
-  TRANS_STATE_COMMITTED = 0,
-  TRANS_STATE_ROLLBACK = 1,
-  TRANS_STATE_ROLLBACKING_BACKGROUND = 2,
-  TRANS_STATE_UNKNOWN = 3,
-};
-
-}  // namespace xa
-}  // namespace lizard
-
-namespace lizard {
+/**--------------------------------------------------------*/
+/**--------------------------------------------------------*/
+namespace komodo {
 
 /** Rollback segment statistics */
 struct rseg_stat_t {
@@ -226,7 +221,6 @@ class purge_status_t {
   gcn_t erased_gcn;
 };
 
-}  // namespace lizard
-
+}  // namespace komodo
 
 #endif

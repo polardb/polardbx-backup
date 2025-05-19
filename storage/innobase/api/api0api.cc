@@ -707,7 +707,7 @@ static ib_err_t ib_create_cursor(ib_crsr_t *ib_crsr,  /*!< out: InnoDB cursor */
   mem_heap_t *heap;
   ib_cursor_t *cursor;
   ib_err_t err = DB_SUCCESS;
-  const lizard::Snapshot_vision *snapshot_vision = nullptr;
+  const komodo::Snapshot_vision *snapshot_vision = nullptr;
 
   // passing non-null might mean a memleak of old cursor
   ut_ad(*ib_crsr == nullptr);

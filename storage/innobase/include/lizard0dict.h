@@ -164,7 +164,7 @@ bool dd_index_fill_txn_desc(dict_index_t *index, const dd::Properties &p);
 */
 bool dd_index_modification_visible(
     dict_index_t *index, const trx_t *trx,
-    const lizard::Snapshot_vision *snapshot_vision);
+    const komodo::Snapshot_vision *snapshot_vision);
 
 /** Collect gpp stats of each index. */
 class Collector {
@@ -224,7 +224,7 @@ ulint row_log_dict_index_get_ordered_n_fields(const dict_index_t *index);
   @param[out]     expected_or_real_page_type   exptected page type of
   dict_index_t that we want to create, or the real page type in restored
 */
-extern void dd_fill_dict_index_format(const Index_policy &index_policy,
+extern void dd_fill_dict_index_format(const komodo::Index_policy &index_policy,
                                       const dict_table_t *table,
                                       dict_index_t *index,
                                       page_type_t *expected_or_real_page_type);
@@ -264,7 +264,7 @@ extern bool dd_table_options_has_fba(const dd::Properties *options);
   @param[in]      table_policy  table config info
   @param[in]      table         InnoDB table definition, dict_table_t to fill
 */
-extern void dd_fill_dict_table_fba(const Table_policy &table_policy,
+extern void dd_fill_dict_table_fba(const komodo::Table_policy &table_policy,
                                    dict_table_t *table);
 
 /**

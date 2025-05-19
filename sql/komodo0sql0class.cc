@@ -24,17 +24,17 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_sql_class.cc
+/** @file sql/komdo0sql0class.cc
 
-  lizard sql class.
+  komodo sql class.
 
   Created 2024-07-24 by Jiyang.zhang
  *******************************************************/
 
-#include "sql/lizard_sql_class.h"
+#include "sql/komodo0sql0class.h"
 #include "sql/sql_class.h"
 
-namespace lizard {
+namespace komodo {
 /** Constructor */
 Transaction_policy_state::Transaction_policy_state()
     : m_innodb_snapshot_gcn(GCN_NULL),
@@ -78,4 +78,4 @@ Implicit_trans_policy_guard::Implicit_trans_policy_guard(THD *thd)
   m_thd->cpolicy_ctx.activate_single_shard();
 }
 
-}  // namespace lizard
+}  // namespace komodo

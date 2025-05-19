@@ -41,7 +41,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <sql_table.h>
 #include <sql_thd_internal_api.h>
 #include <sys/types.h>
-#include "dd/lizard_policy_types.h"
+#include "dd/komodo0dd0policy0types.h"
 #include "ha_prototypes.h"
 
 #include "dd/cache/dictionary_client.h"
@@ -2643,7 +2643,7 @@ static void innobase_create_index_def(const TABLE *altered_table,
           ? const_cast<const Table *>(new_dd_tab)->indexes()[dd_key_num]
           : nullptr;
   const dd::Index *dd_index = get_dd_index(dd_index_auto);
-  index_def->m_se_attr_hint = key->se_attr_hint;
+  index_def->m_se_attrs = key->se_attrs;
 
   /* If this is a spatial index, we need to fetch the SRID */
   if (key->flags & HA_SPATIAL) {
@@ -3052,7 +3052,7 @@ index for FTS index */
       index_def->m_rebuild = true;
       index_def->m_key_number = std::numeric_limits<size_t>::max();
       index_def->m_is_ngram = false;
-      index_def->m_se_attr_hint = lizard::Ha_se_attr_hint{NULL_CSTR};
+      index_def->m_se_attrs = komodo::dd_se_attrs_t{NULL_CSTR};
       primary_key_number = ULINT_UNDEFINED;
       goto created_clustered;
     } else {
@@ -3145,7 +3145,7 @@ index for FTS index */
     index_def->m_name = FTS_DOC_ID_INDEX_NAME;
     index_def->m_is_ngram = false;
     index_def->m_rebuild = rebuild;
-    index_def->m_se_attr_hint = lizard::Ha_se_attr_hint{NULL_CSTR};
+    index_def->m_se_attrs = komodo::dd_se_attrs_t{NULL_CSTR};
 
     /* TODO: assign a real MySQL key number for this */
     index_def->m_key_number = ULINT_UNDEFINED;
@@ -4423,7 +4423,7 @@ template <typename Table>
   MDL_ticket *mdl = nullptr;
   THD *thd = current_thd;
   bool build_fts_common = false;
-  lizard::Ha_table_hint table_hint{ha_alter_info->var_hint};
+  komodo::Dict_table_hint table_hint{ha_alter_info->var_options};
 
   ha_innobase_inplace_ctx *ctx;
 
@@ -4931,8 +4931,8 @@ template <typename Table>
                               &index_defs[a]);
     }
 
-    lizard::Ha_index_hint index_hint{&index_defs[a].m_se_attr_hint,
-                                     ha_alter_info->var_hint};
+    komodo::Dict_index_hint index_hint{&index_defs[a].m_se_attrs,
+                                     ha_alter_info->var_options};
     ctx->add_index[a] = ddl::create_index(ctx->trx, ctx->new_table,
                                           &index_defs[a], add_v, &index_hint);
 
@@ -5040,7 +5040,7 @@ template <typename Table>
     the trx_t::dict_operation flag on success. */
 
     dict_sys_mutex_exit();
-    lizard::Ha_table_hint table_hint{ha_alter_info->var_hint};
+    komodo::Dict_table_hint table_hint{ha_alter_info->var_options};
     error = fts_create_index_tables(ctx->trx, fts_index, &table_hint);
     dict_sys_mutex_enter();
 
@@ -8331,12 +8331,12 @@ class alter_part {
   @param[in]    file_per_table  Current value of innodb_file_per_table
   @param[in]    autoinc         Next AUTOINC value to use
   @param[in]    autoextend_size Value of AUTOEXTEND_SIZE for this tablespace
-  @param[in]    var_hint      DDL variables hint from handler
+  @param[in]    var_options      DDL variables hint from handler
   @return 0 or error number */
   int create(const dd::Table *part_table, const char *part_name,
              dd::Partition *dd_part, TABLE *table, const char *tablespace,
              bool file_per_table, uint64_t autoinc, uint64_t autoextend_size,
-             const lizard::Ha_var_hint *var_hint);
+             const komodo::dd_var_options_t *var_options);
 
  protected:
   /** InnoDB transaction, nullptr if not used */
@@ -8393,7 +8393,7 @@ int alter_part::create(const dd::Table *old_part_table, const char *part_name,
                        dd::Partition *dd_part, TABLE *table,
                        const char *tablespace, bool file_per_table,
                        uint64_t autoinc, uint64_t autoextend_size,
-                       const lizard::Ha_var_hint *var_hint) {
+                       const komodo::dd_var_options_t *var_options) {
   ut_ad(m_state == PART_TO_BE_ADDED || m_state == PART_CHANGED);
 
   dd::Table &dd_table = dd_part->table();
@@ -8441,7 +8441,7 @@ int alter_part::create(const dd::Table *old_part_table, const char *part_name,
 
   return (innobase_basic_ddl::create_impl<dd::Partition>(
       current_thd, part_name, table, &create_info, dd_part, file_per_table,
-      false, false, 0, 0, old_part_table, var_hint));
+      false, false, 0, 0, old_part_table, var_options));
 }
 
 typedef std::vector<alter_part *, ut::allocator<alter_part *>> alter_part_array;
@@ -8808,10 +8808,10 @@ class alter_part_add : public alter_part {
                                         &autoextend_size);
 
     bool inherit_metadata = dd_table_has_instant_cols(part_table) ||
-                            m_ha_alter_info->var_hint->should_inherit();
+                            m_ha_alter_info->var_options->should_inherit();
     int error = create(inherit_metadata ? &part_table : nullptr, part_name,
                        new_part, altered_table, m_tablespace, m_file_per_table,
-                       m_autoinc, autoextend_size, m_ha_alter_info->var_hint);
+                       m_autoinc, autoextend_size, m_ha_alter_info->var_options);
 
     if (error == 0 && alter_parts::need_copy(m_ha_alter_info)) {
       /* If partition belongs to table with instant columns, copy instant
@@ -9225,11 +9225,11 @@ int alter_part_change::prepare(TABLE *altered_table,
                                       &autoextend_size);
 
   bool inherit_metadata = dd_table_has_instant_cols(part_table) ||
-                          m_ha_alter_info->var_hint->should_inherit();
+                          m_ha_alter_info->var_options->should_inherit();
 
   int error = create(inherit_metadata ? &part_table : nullptr, part_name,
                      new_part, altered_table, m_tablespace, m_file_per_table,
-                     m_autoinc, autoextend_size, m_ha_alter_info->var_hint);
+                     m_autoinc, autoextend_size, m_ha_alter_info->var_options);
 
   if (error == 0) {
     dict_sys_mutex_enter();

@@ -634,11 +634,11 @@ void CBuffer<Item>::add(Item &item, utc_t utc_sec) {
 
 void CSnapshot_buffer::push(const commit_snap_t &snap) {
   /** Add scn snapshot. */
-  Snapshot_scn_vision scn_vision(snap.scn, snap.up_limit_tid);
+  komodo::Snapshot_scn_vision scn_vision(snap.scn, snap.up_limit_tid);
   m_scn_buffer.add(scn_vision, snap.utc_sec);
 
   /** Add gcn snapshot. */
-  Snapshot_gcn_vision gcn_vision(snap.gcn, snap.up_limit_tid);
+  komodo::Snapshot_gcn_vision gcn_vision(snap.gcn, snap.up_limit_tid);
   m_gcn_buffer.add(gcn_vision, snap.utc_sec);
 }
 
@@ -676,10 +676,10 @@ trx_id_t CSnapshot_mgr::search_up_limit_tid(const Item *lhs) {
   return tid;
 }
 
-template trx_id_t CSnapshot_mgr::search_up_limit_tid<Snapshot_gcn_vision>(
-    const Snapshot_gcn_vision *lhs);
+template trx_id_t CSnapshot_mgr::search_up_limit_tid<
+    komodo::Snapshot_gcn_vision>(const komodo::Snapshot_gcn_vision *lhs);
 
-template trx_id_t CSnapshot_mgr::search_up_limit_tid<Snapshot_scn_vision>(
-    const Snapshot_scn_vision *lhs);
+template trx_id_t CSnapshot_mgr::search_up_limit_tid<
+    komodo::Snapshot_scn_vision>(const komodo::Snapshot_scn_vision *lhs);
 
 }  // namespace lizard

@@ -57,7 +57,7 @@
 #include "sql/ha_sequence.h"
 
 #include "sql/replica_read_manager.h"
-#include "sql/xa/lizard_xa_trx.h"
+#include "sql/xa/komodo0xa0trx.h"
 #include "sql/sql_implicit_element.h"
 
 #ifdef RDS_HAVE_JEMALLOC
@@ -65,7 +65,8 @@
 #endif
 
 #include "sql/group_update.h"
-#include "sql/lizard/lizard_hb_freezer.h"
+#include "sql/komodo0binlog.h"
+#include "sql/transaction/komodo0hb0freezer.h"
 
 /* Global scope variables */
 char innodb_version[SERVER_VERSION_LENGTH];
@@ -344,21 +345,21 @@ static Sys_var_bool Sys_innodb_current_snapshot_gcn(
 */
 bool freeze_db_if_no_cn_heartbeat_enable_on_update(sys_var *, THD *,
                                                    enum_var_type) {
-  const bool is_enable = lizard::no_heartbeat_freeze;
+  const bool is_enable = komodo::no_heartbeat_freeze;
 
   /** 1. Pretend to send heartbeat. */
   if (is_enable) {
-    lizard::hb_freezer_heartbeat();
+    komodo::hb_freezer_heartbeat();
   }
 
-  lizard::opt_no_heartbeat_freeze = lizard::no_heartbeat_freeze;
+  komodo::opt_no_heartbeat_freeze = komodo::no_heartbeat_freeze;
   return false;
 }
 static Sys_var_bool Sys_freeze_db_if_no_cn_heartbeat_enable(
     "innodb_freeze_db_if_no_cn_heartbeat_enable",
     "If set to true, will freeze purge sys and updating "
     "if there is no heartbeat.",
-    GLOBAL_VAR(lizard::no_heartbeat_freeze), CMD_LINE(OPT_ARG),
+    GLOBAL_VAR(komodo::no_heartbeat_freeze), CMD_LINE(OPT_ARG),
     DEFAULT(false), NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(0),
     ON_UPDATE(freeze_db_if_no_cn_heartbeat_enable_on_update));
 
@@ -366,15 +367,14 @@ static Sys_var_ulonglong Sys_freeze_db_if_no_cn_heartbeat_timeout_sec(
     "innodb_freeze_db_if_no_cn_heartbeat_timeout_sec",
     "If the heartbeat has not been received after the "
     "timeout, freezing the purge sys and updating.",
-    GLOBAL_VAR(lizard::opt_no_heartbeat_freeze_timeout),
+    GLOBAL_VAR(komodo::opt_no_heartbeat_freeze_timeout),
     CMD_LINE(REQUIRED_ARG), VALID_RANGE(1, 24 * 60 * 60), DEFAULT(10),
     BLOCK_SIZE(1), NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
 
-extern bool opt_gcn_write_event;
 static Sys_var_bool Sys_gcn_write_event(
     "gcn_write_event",
     "Writting a gcn event which content is gcn number for every transaction.",
-    READ_ONLY NON_PERSIST GLOBAL_VAR(opt_gcn_write_event), CMD_LINE(OPT_ARG),
+    READ_ONLY NON_PERSIST GLOBAL_VAR(komodo::opt_gcn_write_event), CMD_LINE(OPT_ARG),
     DEFAULT(true), NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
 
 static Sys_var_ulong Sys_ccl_wait_timeout(
@@ -808,3 +808,4 @@ static Sys_var_bool Sys_opt_index_format_panda_enabled(
     "opt_index_format_panda_enabled", "try to use panda format on unique key ",
     SESSION_VAR(opt_index_format_panda_enabled), CMD_LINE(OPT_ARG),
     DEFAULT(false), NO_MUTEX_GUARD, IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
+

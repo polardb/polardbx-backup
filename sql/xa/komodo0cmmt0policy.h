@@ -24,28 +24,30 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/xa/lizard_cmmt_policy.h
-  Lizard XA policy structure.
+/** @file sql/xa/komodo0cmmt0policy.h
+  Komodo XA policy structure.
 
  Created 2024-11-01 by Jiyang.zhang
  *******************************************************/
 
-#ifndef XA_LIZARD_CMMT_POLICY_INCLUDED
-#define XA_LIZARD_CMMT_POLICY_INCLUDED
+#ifndef komodo0cmmt0policy_h 
+#define komodo0cmmt0policy_h
 
 #include <memory>
 
 #include "my_alloc.h"
-#include "sql/lizard/lizard_service.h"
+
+#include "komodo0service.h"
 
 class THD;
 class Gcn_log_event;
-class XA_specification;
+
 namespace binary_log {
 class Gcn_event;
 }
 
-namespace lizard {
+namespace komodo {
+class XA_specification;
 
 class Commit_policy {
  public:
@@ -443,6 +445,7 @@ class Commit_policy_ctx {
 extern void commit_policy_decide(THD *thd);
 
 extern void commit_policy_copy(THD *thd, trx_t *trx);
-}
+
+}  // namespace komodo
 
 #endif

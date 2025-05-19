@@ -26,12 +26,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 /** @file trx/lizard0service.cc
 
- Partial implemation of sql/lizard/lizard_sevice.h.
+ Partial implemation of include/komodo0sevice.h.
 
  Created 2021-08-10 by Jianwei.zhao
  *******************************************************/
 
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
 
 #include "trx0undo.h"
 

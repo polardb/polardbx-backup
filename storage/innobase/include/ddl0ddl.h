@@ -30,7 +30,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef ddl0ddl_h
 #define ddl0ddl_h
 
-#include "dd/lizard_policy_types.h"
+#include "dd/komodo0dd0policy0types.h"
 #include "fts0fts.h"
 #include "lock0types.h"
 #include "os0file.h"
@@ -130,7 +130,7 @@ struct Index_defn {
   uint32_t m_srid{};
 
   /** Secondary engine attribute from dd index */
-  lizard::Ha_se_attr_hint m_se_attr_hint;
+  komodo::dd_se_attrs_t m_se_attrs;
 };
 
 /** Structure for reporting duplicate records. */
@@ -256,7 +256,7 @@ UNIV_PFS_IO defined, register the file descriptor with Performance Schema.
 [[nodiscard]] dict_index_t *create_index(
     trx_t *trx, dict_table_t *tableconst, Index_defn *index_def,
     const dict_add_v_col_t *add_v,
-    const lizard::Ha_index_hint *index_hint) noexcept;
+    const komodo::Dict_index_hint *index_hint) noexcept;
 
 /** Drop a table. The caller must have ensured that the background stats
 thread is not processing the table. This can be done by calling

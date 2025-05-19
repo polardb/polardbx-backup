@@ -41,7 +41,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0trx.h"
 
 namespace lizard {
-class Ha_var_hint;
+class dd_var_options_t;
 }
 
 /** "GEN_CLUST_INDEX" is the name reserved for InnoDB default
@@ -883,7 +883,7 @@ class create_table_info_t {
                                 table, NULL otherwise.
   @return 0 or error number */
   int create_table(const dd::Table *dd_table, const dd::Table *old_part_table,
-                   const lizard::Ha_var_hint *var_hint);
+                   const komodo::dd_var_options_t *var_options);
 
   /** Update the internal data dictionary. */
   int create_table_update_dict();
@@ -993,7 +993,7 @@ class create_table_info_t {
   @return HA_* level error */
   int create_table_def(const dd::Table *dd_table,
                        const dd::Table *old_part_table,
-                       const lizard::Ha_table_hint *table_hint);
+                       const komodo::Dict_table_hint *table_hint);
 
   /** Initialize the autoinc of this table if necessary, which should
   be called before we flush logs, so autoinc counter can be persisted. */
@@ -1076,7 +1076,7 @@ class innobase_basic_ddl {
   @param[in]    old_flags2      old Table flags2
   @param[in]    old_dd_table    Table def for old table. Used in truncate or
                                 while adding a new partition
-  @param[in]    var_hint        ddl hint from handler.
+  @param[in]    var_options        ddl hint from handler.
   @return       error number
   @retval       0 on success */
   template <typename Table>
@@ -1085,7 +1085,7 @@ class innobase_basic_ddl {
                          bool file_per_table, bool evictable, bool skip_strict,
                          uint32_t old_flags, uint32_t old_flags2,
                          const dd::Table *old_dd_table,
-                         const lizard::Ha_var_hint *var_hint);
+                         const komodo::dd_var_options_t *var_options);
 
   /** Drop an InnoDB table.
   @tparam               Table           dd::Table or dd::Partition

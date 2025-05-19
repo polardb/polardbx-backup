@@ -33,14 +33,13 @@
 #include "lizard0xa.h"
 #include "lizard0dict.h"
 #include "lizard0undo0retent.h"
+#include "lizard0erase.h"
 
 #include <sql_class.h>
-#include "sql/xa/lizard_xa_trx.h"
-#include "lizard0erase.h"
-#include "sql/package/proc_gpp.h"
-
+#include "komodo0service.h"
 #include "libbinlogevents/include/gcn_event.h"
-#include "sql/lizard/lizard_service.h"
+#include "sql/package/proc_gpp.h"
+#include "sql/xa/komodo0xa0trx.h"
 
 extern trx_t *thd_to_trx_if_have(THD *thd);
 
@@ -138,10 +137,10 @@ static trx_id_t innobase_search_up_limit_tid(const T *lhs) {
   return static_cast<trx_id_t>(lizard::gcs_search_up_limit_tid<T>(lhs));
 }
 
-template trx_id_t innobase_search_up_limit_tid<lizard::Snapshot_scn_vision>(
-    const lizard::Snapshot_scn_vision *lhs);
-template trx_id_t innobase_search_up_limit_tid<lizard::Snapshot_gcn_vision>(
-    const lizard::Snapshot_gcn_vision *lhs);
+template trx_id_t innobase_search_up_limit_tid<komodo::Snapshot_scn_vision>(
+    const komodo::Snapshot_scn_vision *lhs);
+template trx_id_t innobase_search_up_limit_tid<komodo::Snapshot_gcn_vision>(
+    const komodo::Snapshot_gcn_vision *lhs);
 
 /**
  * Copy server XA attributes into innobase.
@@ -254,11 +253,11 @@ int innobase_conver_timestamp_to_scn(THD *thd, utc_t utc_arg,
   return lizard::convert_timestamp_to_scn(thd, utc, scn);
 }
 
-void innobase_trunc_status(std::vector<lizard::trunc_status_t> &array) {
+void innobase_trunc_status(std::vector<komodo::trunc_status_t> &array) {
   lizard::trx_trunc_status(array);
 }
 
-void innobase_purge_status(lizard::purge_status_t &status) {
+void innobase_purge_status(komodo::purge_status_t &status) {
   lizard::trx_purge_status(status);
 }
 
@@ -342,9 +341,9 @@ void innobase_init_ext(handlerton *hton) {
   hton->ext.search_history_trx_by_xid = innobase_search_history_trx_by_xid;
   hton->ext.convert_timestamp_to_scn = innobase_conver_timestamp_to_scn;
   hton->ext.search_up_limit_tid_for_scn =
-      innobase_search_up_limit_tid<lizard::Snapshot_scn_vision>;
+      innobase_search_up_limit_tid<komodo::Snapshot_scn_vision>;
   hton->ext.search_up_limit_tid_for_gcn =
-      innobase_search_up_limit_tid<lizard::Snapshot_gcn_vision>;
+      innobase_search_up_limit_tid<komodo::Snapshot_gcn_vision>;
   hton->ext.trunc_status = innobase_trunc_status;
   hton->ext.purge_status = innobase_purge_status;
   hton->ext.flush_gpp_stat = innobase_flush_gpp_stat;

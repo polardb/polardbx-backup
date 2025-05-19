@@ -70,12 +70,6 @@ void undo_retention_init() {
   Undo_retention::instance()->refresh_stat_data();
 }
 
-void init_server_start_time_for_txn() {
-  ut_ad(!server_start_time_for_txn);
-
-  server_start_time_for_txn = ut_time_system_us();
-}
-
 int Undo_retention::check_limit(THD *thd, SYS_VAR *var, void *save,
                                 struct st_mysql_value *value) {
   if (check_func_long(thd, var, save, value)) return 1;
@@ -258,3 +252,12 @@ bool txn_retention_satisfied(utc_t utc) {
 }
 
 }  // namespace lizard
+
+
+namespace komodo {
+void init_server_start_time_for_txn() {
+  ut_ad(!lizard::server_start_time_for_txn);
+
+  lizard::server_start_time_for_txn = ut_time_system_us();
+}
+}  // namespace komodo

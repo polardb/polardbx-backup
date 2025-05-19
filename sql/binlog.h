@@ -51,7 +51,9 @@
 #include "sql/transaction_info.h"  // Transaction_ctx
 #include "thr_mutex.h"
 
+namespace komodo {
 class Gcn_manager;
+}
 
 class Format_description_log_event;
 class Gtid_monitoring_info;
@@ -995,7 +997,7 @@ class MYSQL_BIN_LOG : public TC_LOG {
   bool is_rotating_caused_by_incident;
 
  public:
-  std::unique_ptr<Gcn_manager> gcn_mgr;
+  std::unique_ptr<komodo::Gcn_manager> gcn_mgr;
 };
 
 struct LOAD_FILE_INFO {

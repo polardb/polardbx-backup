@@ -40,7 +40,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0scn0types.h"
 #include "lizard0txn0service.h"
 
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
 
 struct trx_rseg_t;
 struct trx_undo_t;

@@ -67,7 +67,7 @@
 #include "typelib.h"
 #include "unsafe_string_append.h"
 
-#include "sql/lizard_rpl_binlog_sender.h"
+#include "sql/komodo0rpl0binlog0sender.h"
 
 #ifndef NDEBUG
 static uint binlog_dump_count = 0;

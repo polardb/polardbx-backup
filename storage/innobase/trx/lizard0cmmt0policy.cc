@@ -29,24 +29,22 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
  Created 2024-10-31 by Jiyang.zhang
  *******************************************************/
-#include "sql/tc_log.h"
 #include "sql/binlog.h"
+#include "sql/gcn_log_event.h"
+#include "sql/mysqld.h"
+#include "sql/tc_log.h"
+#include "sql/xa/komodo0cmmt0policy.h"
 
 #include "handler/lizard0ha_innodb.h"
-
-#include "trx0trx.h"
-
-#include "sql/xa/lizard_cmmt_policy.h"
-#include "sql/gcn_log_event.h"
-
 #include "lizard0gcs.h"
 #include "lizard0undo.h"
 #include "lizard0undo0retent.h"
-#include "sql/mysqld.h"
+
+#include "trx0trx.h"
 
 using namespace binary_log;
 
-namespace lizard {
+namespace komodo {
 
 /*-----------------------------------------------------------------------------*/
 /** Single_shard_policy */
@@ -58,9 +56,9 @@ void Single_shard_policy::decide(THD *thd) {
    * we will set it if it is specified by users. */
   if (thd->variables.innodb_commit_gcn != GCN_NULL) {
     m_commit_gcn = {thd->variables.innodb_commit_gcn, CSR_ASSIGNED};
-    gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
+    lizard::gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
   } else {
-    m_commit_gcn = {gcs_load_gcn(), CSR_AUTOMATIC};
+    m_commit_gcn = {lizard::gcs_load_gcn(), CSR_AUTOMATIC};
   }
   m_decided = true;
 }
@@ -103,10 +101,10 @@ void XA_commit_policy::decide(THD *thd) {
   if (m_decided) return;
 
   if (!m_commit_gcn.is_null()) {
-    gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
+    lizard::gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
   } else {
     /** If commit_gcn has not been specified, load it from gcs */
-    m_commit_gcn = {gcs_load_gcn(), CSR_AUTOMATIC};
+    m_commit_gcn = {lizard::gcs_load_gcn(), CSR_AUTOMATIC};
   }
   m_decided = true;
 }
@@ -149,7 +147,7 @@ void AC_prepare_policy::decide(THD *thd) {
 
   ut_a(m_proposal_gcn.is_null());
 
-  sys_gcn = gcs_load_gcn();
+  sys_gcn = lizard::gcs_load_gcn();
   if (sys_gcn > m_pre_commit_gcn) {
     m_proposal_gcn = {sys_gcn, CSR_AUTOMATIC};
   } else {
@@ -157,7 +155,7 @@ void AC_prepare_policy::decide(THD *thd) {
   }
 
   if (m_proposal_gcn.csr == CSR_ASSIGNED) {
-    gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
+    lizard::gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
   }
   m_decided = true;
 }
@@ -229,7 +227,7 @@ void AC_commit_policy::decide(THD *thd) {
     2. Decide master address.
   */
 
-  if ((txn_undo = trx_undo_get_txn(trx))) {
+  if ((txn_undo = lizard::trx_undo_get_txn(trx))) {
     pmmt = txn_undo->pmmt;
   }
 
@@ -263,7 +261,7 @@ void AC_commit_policy::decide(THD *thd) {
   m_master_addr.decide_if_ac_commit(trx);
   m_decided = true;
 
-  gcs_set_gcn_if_bigger(m_hlc_gcn);
+  lizard::gcs_set_gcn_if_bigger(m_hlc_gcn);
 }
 
 void AC_commit_policy::copy_to_trx(trx_t *trx) const {
@@ -303,14 +301,14 @@ void Binlog_ac_prepare_policy::init(const gcn_tuple_t &tuple,
   m_proposal_gcn = tuple;
   m_branch = branch;
   /** Might will not run interface ::decide. */
-  gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
+  lizard::gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
 }
 
 void Binlog_ac_prepare_policy::decide(THD *thd) {
   if (m_decided) return;
   /** Already decided. Rplica from binlog. Do nothing. */
   m_decided = true;
-  gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
+  lizard::gcs_set_gcn_if_bigger(m_proposal_gcn.gcn);
 }
 
 void Binlog_ac_prepare_policy::copy_to_trx(trx_t *trx) const {
@@ -344,7 +342,7 @@ Binlog_commit_policy::Binlog_commit_policy() : m_commit_gcn() {}
 
 void Binlog_commit_policy::init(const gcn_tuple_t &tuple) {
   m_commit_gcn = tuple;
-  gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
+  lizard::gcs_set_gcn_if_bigger(m_commit_gcn.gcn);
 }
 
 void Binlog_commit_policy::decide(THD *thd) {
@@ -513,4 +511,4 @@ void commit_policy_copy(THD *thd, trx_t *trx) {
 
   thd->cpolicy_ctx.current_policy()->copy_to_trx(trx);
 }
-}  // namespace lizard
+}  // namespace komodo

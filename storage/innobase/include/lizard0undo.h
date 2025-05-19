@@ -47,8 +47,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "ut0dbg.h"
 
-#include "sql/binlog/binlog_xa_specification.h"
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
+#include "sql/binlog/komodo0binlog0xa0specification.h"
 
 #include <atomic>
 #include <queue>
@@ -791,8 +791,8 @@ bool trx_undo_log_is_2pp(const trx_ulogf_t *log_hdr, mtr_t *mtr);
   @param[in]    page size
   @param[in]    mini transaction
 */
-bool trx_useg_is_2pp(const page_t *undo_page,
-                           const page_size_t &page_size, mtr_t *mtr);
+bool trx_useg_is_2pp(const page_t *undo_page, const page_size_t &page_size,
+                     mtr_t *mtr);
 
 /**
  * Allocate semi-page list when allocate new txn/update undo log segemnt.
@@ -814,15 +814,15 @@ bool trx_useg_verify(page_t *undo_page, const page_size_t &page_size,
   @retval	commit mark of last log header
 */
 extern commit_mark_t txn_free_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                           rseg_stat_t *stat = nullptr);
+                                           komodo::rseg_stat_t *stat = nullptr);
 
 /** Calculate rsegment status of undo tablespace.
  *
  * @param[in/out]	status array.
  * */
-void trx_trunc_status(std::vector<trunc_status_t> &array);
+void trx_trunc_status(std::vector<komodo::trunc_status_t> &array);
 
-void trx_purge_status(purge_status_t &status);
+void trx_purge_status(komodo::purge_status_t &status);
 
 /** Iterate all txn undo log header according to offset.
  *

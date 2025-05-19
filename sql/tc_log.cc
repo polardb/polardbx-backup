@@ -63,7 +63,7 @@
 #include "sql/xa.h"
 #include "thr_mutex.h"
 
-#include "sql/xa/lizard_cmmt_policy.h"
+#include "sql/xa/komodo0cmmt0policy.h"
 
 namespace {
 /**
@@ -189,8 +189,8 @@ bool commit_one_ht(THD *thd, plugin_ref plugin, void *arg) {
 
   if (ht->commit_by_xid != nullptr && ht->state == SHOW_OPTION_YES &&
       ht->recover != nullptr) {
-    XA_specification xa_spec;
-    lizard::commit_policy_decide(thd);
+    komodo::XA_specification xa_spec;
+    komodo::commit_policy_decide(thd);
     xa_spec.set_when_commit(thd->cpolicy_ctx.current_policy());
 
     xa_status_code ret =
@@ -215,8 +215,8 @@ bool rollback_one_ht(THD *thd, plugin_ref plugin, void *arg) {
 
   if (ht->rollback_by_xid != nullptr && ht->state == SHOW_OPTION_YES &&
       ht->recover != nullptr) {
-    XA_specification xa_spec;
-    lizard::commit_policy_decide(thd);
+    komodo::XA_specification xa_spec;
+    komodo::commit_policy_decide(thd);
     xa_spec.set_when_commit(thd->cpolicy_ctx.current_policy());
 
     xa_status_code ret =

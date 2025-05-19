@@ -224,7 +224,7 @@ XA_specification_strategy::XA_specification_strategy(const trx_t *trx)
  */
 bool XA_specification_strategy::has_gtid() const {
   auto binlog_xa_spec =
-      dynamic_cast<binlog::Binlog_xa_specification *>(m_xa_spec);
+      dynamic_cast<komodo::Binlog_xa_specification *>(m_xa_spec);
 
   if (binlog_xa_spec && binlog_xa_spec->has_gtid()) {
     return true;
@@ -238,21 +238,21 @@ bool XA_specification_strategy::has_gtid() const {
 trx_undo_t::Gtid_storage XA_specification_strategy::decide_gtid_storage() {
   trx_undo_t::Gtid_storage storage = trx_undo_t::Gtid_storage::NONE;
   auto binlog_xa_spec =
-      dynamic_cast<binlog::Binlog_xa_specification *>(m_xa_spec);
+      dynamic_cast<komodo::Binlog_xa_specification *>(m_xa_spec);
   ut_ad(has_gtid());
   ut_ad(binlog_xa_spec->is_legal_source());
 
   switch (binlog_xa_spec->source()) {
-    case binlog::Binlog_xa_specification::Source::NONE:
+    case komodo::Binlog_xa_specification::Source::NONE:
       ut_a(0);
       break;
-    case binlog::Binlog_xa_specification::Source::COMMIT:
+    case komodo::Binlog_xa_specification::Source::COMMIT:
       storage = trx_undo_t::Gtid_storage::COMMIT;
       break;
-    case binlog::Binlog_xa_specification::Source::XA_COMMIT_ONE_PHASE:
-    case binlog::Binlog_xa_specification::Source::XA_PREPARE:
-    case binlog::Binlog_xa_specification::Source::XA_COMMIT:
-    case binlog::Binlog_xa_specification::Source::XA_ROLLBACK:
+    case komodo::Binlog_xa_specification::Source::XA_COMMIT_ONE_PHASE:
+    case komodo::Binlog_xa_specification::Source::XA_PREPARE:
+    case komodo::Binlog_xa_specification::Source::XA_COMMIT:
+    case komodo::Binlog_xa_specification::Source::XA_ROLLBACK:
       storage = trx_undo_t::Gtid_storage::PREPARE_AND_COMMIT;
       break;
   }
@@ -278,7 +278,7 @@ void XA_specification_strategy::overwrite_gtid_storage(trx_t *trx) {
 /** Fill gtid info from xa spec. */
 void XA_specification_strategy::get_gtid_info(Gtid_desc *gtid_desc) {
   auto binlog_xa_spec =
-      dynamic_cast<binlog::Binlog_xa_specification *>(m_xa_spec);
+      dynamic_cast<komodo::Binlog_xa_specification *>(m_xa_spec);
   ut_ad(has_gtid());
 
   gtid_desc->m_version = GTID_VERSION;
@@ -313,7 +313,7 @@ void XA_specification_strategy::overwrite_xa(trx_t *trx) const {
 }
 
 Guard_xa_specification::Guard_xa_specification(trx_t *trx,
-                                               XA_specification *xa_spec,
+                                               komodo::XA_specification *xa_spec,
                                                bool prepare)
     : m_trx(trx), m_xa_spec(xa_spec) {
   ut_ad(trx);

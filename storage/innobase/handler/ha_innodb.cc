@@ -236,12 +236,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0xa.h"
 #include "lizard0xa.h"  // srv_stop_purge_no_heartbeat_timeout, ...
 
-#include "sql/dd/lizard_policy_types.h"
-#include "sql/xa_specification.h"
+#include "sql/xa/komodo0xa0specification.h"
+#include "sql/dd/komodo0dd0policy0types.h"
 
 #include "sys_vars_ext.h"
 
-#include "sql/xa/lizard_cmmt_policy.h"
+#include "sql/xa/komodo0cmmt0policy.h"
 
 #ifndef UNIV_HOTBACKUP
 
@@ -1590,10 +1590,10 @@ static int innobase_xa_recover_prepared_in_tc(handlerton *hton,
  which is in the prepared state
  @return 0 or error number */
 static xa_status_code innobase_commit_by_xid(
-    handlerton *hton,           /*!< in: InnoDB handlerton */
-    XID *xid,                   /*!< in: X/Open XA transaction
-                                 identification */
-    XA_specification *xa_spec); /*!< in: XA specification */
+    handlerton *hton,                   /*!< in: InnoDB handlerton */
+    XID *xid,                           /*!< in: X/Open XA transaction
+                                         identification */
+    komodo::XA_specification *xa_spec); /*!< in: XA specification */
 /** This function is used to rollback one X/Open XA distributed transaction
  which is in the prepared state
  @return 0 or error number */
@@ -1601,7 +1601,7 @@ static xa_status_code innobase_rollback_by_xid(
     handlerton *hton,           /*!< in: InnoDB handlerton */
     XID *xid,                   /*!< in: X/Open XA transaction
                                  identification */
-    XA_specification *xa_spec); /*!< in: XA specification */
+    komodo::XA_specification *xa_spec); /*!< in: XA specification */
 /** This function is used to write mark an X/Open XA distributed transaction
 as been prepared in the server transaction coordinator
 @param[in]     hton InnoDB handlerton
@@ -1618,7 +1618,7 @@ as been prepared in the server transaction coordinator
 static xa_status_code innobase_set_prepared_in_tc_by_xid(
     handlerton *hton,           /*!< in: InnoDB handlerton */
     XID *xid,                   /*!< in: X/Open XA transaction identification */
-    XA_specification *xa_spec); /*!< in: XA specification */
+    komodo::XA_specification *xa_spec); /*!< in: XA specification */
 /** Checks if the file name is reserved in InnoDB. Currently
 redo log file names from the old redo format (ib_logfile*)
 are reserved. There is no need to reserve file names from the
@@ -6057,7 +6057,7 @@ static int innobase_commit(handlerton *hton, /*!< in: InnoDB handlerton */
 
     assert_trx_commit_mark_initial(trx);
     if (trx_is_started(trx)) {
-      lizard::commit_policy_copy(thd, trx);
+      komodo::commit_policy_copy(thd, trx);
     }
 
     innobase_commit_low(trx);
@@ -6160,7 +6160,7 @@ static int innobase_rollback(handlerton *hton, /*!< in: InnoDB handlerton */
 
     assert_trx_commit_mark_initial(trx);
     if (trx_is_started(trx)) {
-      lizard::commit_policy_copy(thd, trx);
+      komodo::commit_policy_copy(thd, trx);
     }
 
     error = trx_rollback_for_mysql(trx);
@@ -10661,7 +10661,7 @@ int ha_innobase::change_active_index(
                 InnoDB */
 {
   DBUG_TRACE;
-  const lizard::Snapshot_vision *snapshot_vision = nullptr;
+  const komodo::Snapshot_vision *snapshot_vision = nullptr;
 
   ut_ad(m_user_thd == ha_thd());
   ut_a(m_prebuilt->trx == thd_to_trx(m_user_thd));
@@ -11588,7 +11588,7 @@ void innodb_base_col_setup_for_stored(const dict_table_t *table,
 @return HA_* level error */
 [[nodiscard]] inline int create_table_info_t::create_table_def(
     const dd::Table *dd_table, const dd::Table *old_part_table,
-    const lizard::Ha_table_hint *table_hint) {
+    const komodo::Dict_table_hint *table_hint) {
   dict_table_t *table;
   ulint n_cols;
   dberr_t err;
@@ -12177,7 +12177,7 @@ inline int create_index(
     const char *table_name,    /*!< in: table name */
     uint key_num,              /*!< in: index number */
     const dd::Table *dd_table, /*!< in: dd::Table for the table*/
-    const lizard::Ha_var_hint *var_hint /*!< in: ddl variables policy */) {
+    const komodo::dd_var_options_t *var_options /*!< in: ddl variables policy */) {
   dict_index_t *index;
   int error;
   const KEY *key;
@@ -12248,8 +12248,8 @@ inline int create_index(
       index->rtr_srs.reset(fetch_srs(index->srid));
     }
 
-    lizard::Ha_index_hint index_hint{&key->se_attr_hint, var_hint};
-    lizard::Ha_table_hint table_hint{var_hint};
+    komodo::Dict_index_hint index_hint{&key->se_attrs, var_options};
+    komodo::Dict_table_hint table_hint{var_options};
     return convert_error_code_to_mysql(
         row_create_index_for_mysql(index, trx, nullptr, &index_hint,
                                    &table_hint, nullptr),
@@ -12375,8 +12375,8 @@ inline int create_index(
   still do our own checking using field_lengths to be absolutely
   sure we don't create too long indexes. */
 
-  lizard::Ha_index_hint index_hint{&key->se_attr_hint, var_hint};
-  lizard::Ha_table_hint table_hint{var_hint};
+  komodo::Dict_index_hint index_hint{&key->se_attrs, var_options};
+  komodo::Dict_table_hint table_hint{var_options};
   error = convert_error_code_to_mysql(
       row_create_index_for_mysql(index, trx, field_lengths, &index_hint,
                                  &table_hint, handler),
@@ -14024,9 +14024,9 @@ static dberr_t innobase_check_fk_base_col(const dd::Table *dd_table,
 @param[in]      old_part_table  dd::Table from an old partition for partitioned
                                 table, NULL otherwise.
 @return 0 or error number */
-int create_table_info_t::create_table(const dd::Table *dd_table,
-                                      const dd::Table *old_part_table,
-                                      const lizard::Ha_var_hint *var_hint) {
+int create_table_info_t::create_table(
+    const dd::Table *dd_table, const dd::Table *old_part_table,
+    const komodo::dd_var_options_t *var_options) {
   int error;
   uint primary_key_no;
   uint i;
@@ -14064,7 +14064,7 @@ int create_table_info_t::create_table(const dd::Table *dd_table,
   the primary key is always number 0, if it exists */
   ut_a(primary_key_no == MAX_KEY || primary_key_no == 0);
 
-  lizard::Ha_table_hint table_hint{var_hint};
+  komodo::Dict_table_hint table_hint{var_options};
   error = create_table_def(dd_table, old_part_table, &table_hint);
   if (error) {
     return error;
@@ -14092,7 +14092,7 @@ int create_table_info_t::create_table(const dd::Table *dd_table,
     /* In InnoDB the clustered index must always be created
     first */
     error = create_index(m_trx, m_form, m_flags, m_table_name, primary_key_no,
-                         dd_table, var_hint);
+                         dd_table, var_options);
     if (error) {
       return error;
     }
@@ -14133,7 +14133,7 @@ int create_table_info_t::create_table(const dd::Table *dd_table,
         break;
     }
 
-    lizard::Ha_table_hint table_hint{var_hint};
+    komodo::Dict_table_hint table_hint{var_options};
     dberr_t err =
         fts_create_common_tables(m_trx, m_table, m_table_name,
                                  (ret == FTS_EXIST_DOC_ID_INDEX), &table_hint);
@@ -14150,7 +14150,7 @@ int create_table_info_t::create_table(const dd::Table *dd_table,
   for (i = 0; i < m_form->s->keys; i++) {
     if (i != primary_key_no) {
       error = create_index(m_trx, m_form, m_flags, m_table_name, i, dd_table,
-                           var_hint);
+                           var_options);
       if (error) {
         return error;
       }
@@ -14385,7 +14385,7 @@ int innobase_basic_ddl::create_impl(THD *thd, const char *name, TABLE *form,
                                     bool skip_strict, uint32_t old_flags,
                                     uint32_t old_flags2,
                                     const dd::Table *old_part_table,
-                                    const lizard::Ha_var_hint *var_hint) {
+                                    const komodo::dd_var_options_t *var_options) {
   char norm_name[FN_REFLEN] = {'\0'};   /* {database}/{tablename} */
   char remote_path[FN_REFLEN] = {'\0'}; /* Absolute path of table */
   char tablespace[NAME_LEN] = {'\0'};   /* Tablespace name identifier */
@@ -14423,7 +14423,7 @@ int innobase_basic_ddl::create_impl(THD *thd, const char *name, TABLE *form,
   }
 
   error = info.create_table(dd_tab != nullptr ? &dd_tab->table() : nullptr,
-                            old_part_table, var_hint);
+                            old_part_table, var_options);
   if (error) {
     goto cleanup;
   }
@@ -14488,11 +14488,13 @@ cleanup:
 
 template int innobase_basic_ddl::create_impl<dd::Table>(
     THD *, const char *, TABLE *, HA_CREATE_INFO *, dd::Table *, bool, bool,
-    bool, uint32_t, uint32_t, const dd::Table *, const lizard::Ha_var_hint *);
+    bool, uint32_t, uint32_t, const dd::Table *,
+    const komodo::dd_var_options_t *);
 
 template int innobase_basic_ddl::create_impl<dd::Partition>(
     THD *, const char *, TABLE *, HA_CREATE_INFO *, dd::Partition *, bool, bool,
-    bool, uint32_t, uint32_t, const dd::Table *, const lizard::Ha_var_hint *);
+    bool, uint32_t, uint32_t, const dd::Table *,
+    const komodo::dd_var_options_t *);
 
 template <typename Table>
 int innobase_basic_ddl::delete_impl(THD *thd, const char *name,
@@ -14890,11 +14892,11 @@ int innobase_truncate<Table>::truncate() {
     inherit_metadata = true;
   }
 
-  lizard::Ha_var_hint var_hint(m_thd, inherit_metadata);
+  komodo::dd_var_options_t var_options(m_thd, inherit_metadata);
   error = innobase_basic_ddl::create_impl(
       m_thd, m_name, m_form, &m_create_info, m_dd_table, m_file_per_table,
       false, true, m_flags, m_flags2,
-      inherit_metadata ? &m_dd_table->table() : nullptr, &var_hint);
+      inherit_metadata ? &m_dd_table->table() : nullptr, &var_options);
   m_trx->in_truncate = false;
 
   if (reset) {
@@ -15373,8 +15375,8 @@ bool ha_innobase::get_se_private_data(dd::Table *dd_table, bool reset) {
 #ifdef UNIV_DEBUG
     /* dd_properties shouldn't have IFT option. */
     ulonglong IFT_option = 0;
-    if (i->options().exists(lizard::OPTION_IFT)) {
-      i->options().get(lizard::OPTION_IFT, &IFT_option);
+    if (i->options().exists(komodo::OPTION_IFT)) {
+      i->options().get(komodo::OPTION_IFT, &IFT_option);
     }
     ut_ad(IFT_option == 0);
 #endif
@@ -15408,7 +15410,7 @@ int ha_innobase::create(const char *name, TABLE *form,
     innobase_register_trx(ht, thd, trx);
   }
 
-  lizard::Ha_var_hint var_hint(thd, false);
+  komodo::dd_var_options_t var_options(thd, false);
 
   /* Determine if this CREATE TABLE will be making a file-per-table
   tablespace.  Note that "srv_file_per_table" is not under
@@ -15417,7 +15419,7 @@ int ha_innobase::create(const char *name, TABLE *form,
   decisions based on this. */
   return (innobase_basic_ddl::create_impl(ha_thd(), name, form, create_info,
                                           table_def, srv_file_per_table, true,
-                                          false, 0, 0, nullptr, &var_hint));
+                                          false, 0, 0, nullptr, &var_options));
 }
 
 /** Discards or imports an InnoDB tablespace.
@@ -16927,7 +16929,7 @@ int ha_innobase::records(ha_rows *num_rows) /*!< out: number of rows */
 
   dberr_t ret;
   ulint n_rows = 0; /* Record count in this view */
-  const lizard::Snapshot_vision *snapshot_vision;
+  const komodo::Snapshot_vision *snapshot_vision;
 
   update_thd();
 
@@ -17040,7 +17042,7 @@ ha_rows ha_innobase::records_in_range(
   page_cur_mode_t mode1;
   page_cur_mode_t mode2;
   mem_heap_t *heap;
-  const lizard::Snapshot_vision *snapshot_vision = nullptr;
+  const komodo::Snapshot_vision *snapshot_vision = nullptr;
 
   DBUG_TRACE;
 
@@ -18499,7 +18501,7 @@ int ha_innobase::check(THD *thd,                /*!< in: user thread handle */
   bool is_ok = true;
   ulint old_isolation_level;
   dberr_t ret;
-  const lizard::Snapshot_vision *snapshot_vision = nullptr;
+  const komodo::Snapshot_vision *snapshot_vision = nullptr;
 
   DBUG_TRACE;
   assert(thd == ha_thd());
@@ -20466,7 +20468,7 @@ static int innobase_xa_recover_prepared_in_tc(handlerton *hton,
 static xa_status_code innobase_commit_by_xid(
     handlerton *hton,          /*!< in: handlerton*/
     XID *xid,                  /*!< in: X/Open XA transaction identification */
-    XA_specification *xa_spec) /*!< in: XA specification */
+    komodo::XA_specification *xa_spec) /*!< in: XA specification */
 {
   assert(hton == innodb_hton_ptr);
 
@@ -20499,7 +20501,7 @@ static xa_status_code innobase_commit_by_xid(
 static xa_status_code innobase_rollback_by_xid(
     handlerton *hton,          /*!< in: InnoDB handlerton */
     XID *xid,                  /*!< in: X/Open XA transaction identification */
-    XA_specification *xa_spec) /*!< in: XA specification */
+    komodo::XA_specification *xa_spec) /*!< in: XA specification */
 {
   assert(hton == innodb_hton_ptr);
 
@@ -20538,7 +20540,7 @@ static int innobase_set_prepared_in_tc(handlerton *hton, THD *thd) {
 
   ut_ad(trx_is_registered_for_2pc(trx) || thd == nullptr);
 
-  lizard::commit_policy_copy(thd, trx);
+  komodo::commit_policy_copy(thd, trx);
 
   dberr_t err = trx_set_prepared_in_tc_for_mysql(trx);
   ut_ad(err != DB_FORCED_ABORT);
@@ -20549,7 +20551,7 @@ static int innobase_set_prepared_in_tc(handlerton *hton, THD *thd) {
 static xa_status_code innobase_set_prepared_in_tc_by_xid(
     handlerton *hton,          /*!< in: InnoDB handlerton */
     XID *xid,                  /*!< in: X/Open XA transaction identification */
-    XA_specification *xa_spec) /*!< in: XA specification */
+    komodo::XA_specification *xa_spec) /*!< in: XA specification */
 {
   assert(hton == innodb_hton_ptr);
   assert(xid != nullptr);

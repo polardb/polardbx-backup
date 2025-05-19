@@ -63,9 +63,9 @@
 #include "typelib.h"
 #include "sql/mem_root_array.h"
 
-#include "sql/sql_statistics_common.h"  // Stats_data
+#include "sql/transaction/komodo0snapshot.h"
 #include "sql/sequence_common.h"  // Sequence_property, Sequence_scan, Sequence_last_value
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/sql_statistics_common.h"  // Stats_data
 
 class Field;
 class Field_longlong;
@@ -2417,7 +2417,7 @@ struct TABLE {
   Sequence_scan sequence_scan;
 
   /** Table snapshot that come from snapshot hint on statement. */
-  lizard::Table_snapshot table_snapshot;
+  komodo::Table_snapshot table_snapshot;
 
   /** Whether the table has flashback area. */
   bool flashback_area{false};
@@ -3960,7 +3960,7 @@ class Table_ref {
   Sequence_scan sequence_scan;
 
   /** Snapshot hint upon table */
-  lizard::Snapshot_hint *snapshot_hint{nullptr};
+  komodo::Snapshot_hint *snapshot_hint{nullptr};
 
   bool process_snapshot_hint(THD *thd, TABLE *tbl);
 

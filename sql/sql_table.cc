@@ -193,7 +193,7 @@
 
 #include "sql/recycle_bin/recycle_table.h"
 
-#include "sql/dd/lizard_policy_types.h"
+#include "sql/dd/komodo0dd0policy0types.h"
 #include "sql/raii/sentry.h"
 
 namespace dd {
@@ -7277,7 +7277,7 @@ static bool prepare_key(
 
   /* Lizard: we convert se_attr to hint, and clear se_attr. */
   key_info->secondary_engine_attribute = NULL_CSTR;
-  key_info->se_attr_hint = lizard::Ha_se_attr_hint(
+  key_info->se_attrs = komodo::dd_se_attrs_t(
       key->key_create_info.m_secondary_engine_attribute);
 
 #ifndef NDEBUG
@@ -13275,13 +13275,13 @@ static bool mysql_inplace_alter_table(
 
   DBUG_TRACE;
 
-  lizard::Ha_var_hint var_hint(thd,
-                               ha_alter_info->is_inplace_alter_partition());
+  komodo::dd_var_options_t var_options(
+      thd, ha_alter_info->is_inplace_alter_partition());
 
-  raii::Sentry alter_var_hint_guard(
-      [&ha_alter_info] { ha_alter_info->var_hint = nullptr; });
-  assert(ha_alter_info->var_hint == nullptr);
-  ha_alter_info->var_hint = &var_hint;
+  raii::Sentry alter_var_options_guard(
+      [&ha_alter_info] { ha_alter_info->var_options = nullptr; });
+  assert(ha_alter_info->var_options == nullptr);
+  ha_alter_info->var_options = &var_options;
 
   /*
     Upgrade to EXCLUSIVE lock if:

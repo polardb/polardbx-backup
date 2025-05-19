@@ -45,7 +45,7 @@ namespace lizard {
  * flashback area.
  * */
 const Vision *row_vers_old_simulate_vision() {
-  static Snapshot_scn_vision simulate_snapshot;
+  static komodo::Snapshot_scn_vision simulate_snapshot;
   static const Vision simulate_vision(&simulate_snapshot);
   /** It's a faked as of scn vision to get prev version instead of purge vision.
    */

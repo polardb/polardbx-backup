@@ -114,18 +114,18 @@ class XA_specification_strategy {
 
  private:
   const trx_t *m_trx;
-  XA_specification *m_xa_spec;
+  komodo::XA_specification *m_xa_spec;
 };
 
 class Guard_xa_specification {
  public:
-  Guard_xa_specification(trx_t *trx, XA_specification *xa_spec, bool prepare);
+  Guard_xa_specification(trx_t *trx, komodo::XA_specification *xa_spec, bool prepare);
 
   virtual ~Guard_xa_specification();
 
  private:
   trx_t *m_trx;
-  XA_specification *m_xa_spec;
+  komodo::XA_specification *m_xa_spec;
 };
 
 /**

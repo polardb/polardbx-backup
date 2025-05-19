@@ -242,7 +242,7 @@ void recover_one_internal_trx(xarecover_st const &info, handlerton &ht,
                               XA_recover_txn const &xa_trx, my_xid xid,
                               ::recovery_statistics &stats) {
   /** Prepare xa spec if have. */
-  XA_specification *xa_spec =
+  komodo::XA_specification *xa_spec =
       (info.spec_list ? info.spec_list->find(xid) : nullptr);
 
   if (info.commit_list ? info.commit_list->count(xid) != 0
@@ -293,7 +293,7 @@ void recover_one_external_trx(xarecover_st const &info, handlerton &ht,
   }
 
   /** Prepare xa spec if have. */
-  XA_specification *xa_spec =
+  komodo::XA_specification *xa_spec =
       (info.spec_list ? info.spec_list->find(xa_trx.id) : nullptr);
 
   switch (state) {

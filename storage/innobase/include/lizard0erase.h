@@ -178,8 +178,8 @@ extern void trx_erase_sys_close();
 
   @retval	commit mark of log header
 */
-extern commit_mark_t trx_erase_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
-                                            rseg_stat_t *stat = nullptr);
+extern commit_mark_t trx_erase_get_last_log(
+    trx_rseg_t *rseg, fil_addr_t &addr, komodo::rseg_stat_t *stat = nullptr);
 
 extern trx_undo_rec_t *trx_erase_fetch_next_rec(
     trx_id_t *modifier_trx_id,

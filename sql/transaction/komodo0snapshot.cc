@@ -1,6 +1,6 @@
 /*****************************************************************************
 
-Copyright (c) 2013, 2023, Alibaba and/or its affiliates. All Rights Reserved.
+Copyright (c) 2013, 2024, Alibaba and/or its affiliates. All Rights Reserved.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -24,10 +24,16 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
+/** @file sql/transaction/komodo0snapshot.h
+
+  komodo asof snapshot.
+
+  Created 2024-07-24 by jianwei.zhao
+ *******************************************************/
+
 /* #define TURN_MVCC_SEARCH_TO_AS_OF */
 
-#include "sql/lizard/lizard_service.h"
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/transaction/komodo0snapshot.h"
 
 #include "sql/parse_tree_node_base.h"
 #include "sql/sql_class.h"
@@ -40,7 +46,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "sql/mysqld.h"
 
-namespace lizard {
+namespace komodo {
 
 /* Cast text or decimal to integer */
 class Item_typecast_cnum : public Item_int_func {
@@ -578,7 +584,7 @@ int Table_snapshot::exchange_timestamp_vision_to_scn_vision(
   return error;
 }
 
-}  // namespace lizard
+}  // namespace komodo
 
 bool Table_ref::process_snapshot_hint(THD *thd, TABLE *tbl) {
   if (snapshot_hint) {

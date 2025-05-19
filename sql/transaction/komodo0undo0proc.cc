@@ -25,14 +25,16 @@
 
 #include "sql/package/package_parse.h"
 #include "sql/package/proc.h"
-#include "sql/lizard/undo_proc.h"
+#include "sql/transaction/komodo0undo0proc.h"
 
 #include "sql/mysqld.h"
 #include "sql/protocol.h"
 
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
 
-namespace im {
+namespace komodo {
+
+using namespace im;
 
 const LEX_CSTRING PROC_UNDO_SCHEMA = {C_STRING_WITH_LEN("dbms_undo")};
 
@@ -59,7 +61,7 @@ void Sql_cmd_trunc_status::send_result(THD *thd, bool error) {
     return;
   }
 
-  std::vector<lizard::trunc_status_t> array;
+  std::vector<trunc_status_t> array;
   innodb_hton->ext.trunc_status(array);
 
   if (m_proc->send_result_metadata(thd)) return;
@@ -132,7 +134,7 @@ void Sql_cmd_purge_status::send_result(THD *thd, bool error) {
     return;
   }
 
-  lizard::purge_status_t status;
+  purge_status_t status;
   innodb_hton->ext.purge_status(status);
 
   if (m_proc->send_result_metadata(thd)) return;
@@ -151,4 +153,4 @@ void Sql_cmd_purge_status::send_result(THD *thd, bool error) {
     my_eof(thd);
 }
 
-} /* namespace im */
+}  // namespace komodo

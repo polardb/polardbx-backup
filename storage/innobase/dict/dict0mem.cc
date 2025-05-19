@@ -606,7 +606,7 @@ bool dict_col_default_t::operator!=(const dict_col_default_t &other) {
 /** Check whether index can be used by transaction
 @param[in] trx          transaction*/
 bool dict_index_t::is_usable(const trx_t *trx,
-                             const lizard::Snapshot_vision *snapshot_vision) {
+                             const komodo::Snapshot_vision *snapshot_vision) {
   /* Indexes that are being created are not usable. */
   if (!is_clustered() && dict_index_is_online_ddl(this)) {
     return false;

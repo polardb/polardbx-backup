@@ -165,7 +165,7 @@
 #endif
 #include "scope_guard.h"
 
-#include "sql/xa/lizard_xa_trx.h"
+#include "sql/xa/komodo0xa0trx.h"
 #include "sql/gcn_log_event.h"
 
 struct mysql_cond_t;
@@ -4614,7 +4614,7 @@ apply_event_and_update_pos(Log_event **ptr_ev, THD *thd, Relay_log_info *rli) {
           !is_committed_ddl(*ptr_ev)) ||
          skip_event ||
          (rli->is_mts_recovery() && !is_gtid_event(ev) &&
-          !lizard::is_b_events_before_gtid(ev) &&
+          !komodo::is_b_events_before_gtid(ev) &&
           (ev->ends_group() || !rli->mts_recovery_group_seen_begin) &&
           bitmap_is_set(&rli->recovery_groups, rli->mts_recovery_index)))) {
 #ifndef NDEBUG
@@ -4690,7 +4690,7 @@ apply_event_and_update_pos(Log_event **ptr_ev, THD *thd, Relay_log_info *rli) {
       if (ev->starts_group()) {
         rli->mts_recovery_group_seen_begin = true;
       } else if ((ev->ends_group() || !rli->mts_recovery_group_seen_begin) &&
-                 !lizard::is_b_events_before_gtid(ev) &&
+                 !komodo::is_b_events_before_gtid(ev) &&
                  !is_gtid_event(ev)) {
         rli->mts_recovery_index++;
         if (--rli->mts_recovery_group_cnt == 0) {
@@ -6266,7 +6266,7 @@ bool mts_recovery_groups(Relay_log_info *rli) {
           flag_group_seen_begin = true;
         } else if ((ev->ends_group() || !flag_group_seen_begin) &&
                    !is_gtid_event(ev) &&
-                   !lizard::is_b_events_before_gtid(ev)) {
+                   !komodo::is_b_events_before_gtid(ev)) {
           int ret = 0;
           LOG_POS_COORD ev_coord = {
               const_cast<char *>(rli->get_group_master_log_name()),

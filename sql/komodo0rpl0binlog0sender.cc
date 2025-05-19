@@ -24,17 +24,17 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_rpl_binlog_sender.cc
+/** @file sql/komodo0rpl0binlog0sender.cc
 
   Replication binlog sender.
 
   Created 2023-07-11 by Jiyang.zhang
  *******************************************************/
 
-#include "sql/lizard_rpl_binlog_sender.h"
+#include "sql/komodo0rpl0binlog0sender.h"
 #include "sql/rpl_binlog_sender.h"
 
-namespace lizard {
+namespace komodo {
 int Delay_binlog_sender::send_all_delay_events() {
   int error = 0;
   String tmp;
@@ -78,4 +78,4 @@ void Delay_binlog_sender::forget_delay_events() {
     ev.reset();
   }
 }
-}  // namespace lizard
+}  // namespace komodo

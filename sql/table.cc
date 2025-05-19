@@ -124,8 +124,6 @@
 #include "template_utils.h"  // down_cast
 #include "thr_mutex.h"
 
-#include "sql/lizard/lizard_snapshot.h"
-
 #include "sql/ccl/ccl_table.h"
 #include "sql/common/reload.h"
 
@@ -4166,7 +4164,7 @@ void TABLE::init(THD *thd, Table_ref *tl) {
   sequence_scan = tl->sequence_scan;
 
   /** Reset snapshot */
-  lizard::init_table_snapshot(this, thd);
+  komodo::init_table_snapshot(this, thd);
 }
 
 /**

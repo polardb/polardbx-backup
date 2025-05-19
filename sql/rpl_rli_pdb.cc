@@ -1705,7 +1705,7 @@ int Slave_worker::slave_worker_exec_event(Log_event *ev) {
 
   // Address partitioning only in database mode
   if (!is_gtid_event(ev) && is_mts_db_partitioned(rli) &&
-      !lizard::is_b_events_before_gtid(ev)) {
+      !komodo::is_b_events_before_gtid(ev)) {
     if (ev->contains_partition_info(end_group_sets_max_dbs)) {
       uint num_dbs = ev->mts_number_dbs();
 
@@ -2480,12 +2480,12 @@ int slave_worker_exec_job_group(Slave_worker *worker, Relay_log_info *rli) {
       with the final disjunct.
     */
     assert(seen_begin || is_gtid_event(ev) ||
-           lizard::is_b_events_before_gtid(ev) ||
+           komodo::is_b_events_before_gtid(ev) ||
            ev->get_type_code() == binary_log::QUERY_EVENT ||
            is_mts_db_partitioned(rli) || worker->id == 0 || seen_gtid);
 
     if (ev->ends_group() || (!seen_begin && !is_gtid_event(ev) &&
-                             !lizard::is_b_events_before_gtid(ev) &&
+                             !komodo::is_b_events_before_gtid(ev) &&
                              (ev->get_type_code() == binary_log::QUERY_EVENT ||
                               /* break through by LC only in GTID off */
                               (!seen_gtid && !is_mts_db_partitioned(rli)))))

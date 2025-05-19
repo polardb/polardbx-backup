@@ -24,14 +24,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard_rpl_rli.cc
+/** @file sql/komodo0rpl0rli.cc
 
   Lizard relay log.
 
   Created 2023-07-12 by Jiyang.zhang
  *******************************************************/
 
-#include "sql/lizard_rpl_rli.h"
+#include "sql/komodo0rpl0rli.h"
 #include "sql/log_event.h"
 #include "sql/rpl_rli.h"
 #include "sql/rpl_rli_pdb.h"
@@ -55,7 +55,8 @@ void start_sjg_and_enque_gaq(Relay_log_info *rli, Log_event *ev) {
   assert(rli->last_assigned_worker == nullptr || !is_mts_db_partitioned(rli));
 }
 
-namespace lizard {
+namespace komodo {
+
 bool Begin_events_before_gtid_manager::is_b_events_before_gtid(
     Log_event *ev) {
   /** TODO: Cons_log_index <12-07-23, zanye.zjy> */
@@ -105,4 +106,4 @@ size_t Begin_events_before_gtid_manager::get_size() const {
   return n_events;
 }
 
-}  // namespace lizard
+}  // namespace komodo

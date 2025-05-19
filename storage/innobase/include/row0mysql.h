@@ -326,7 +326,7 @@ kept in non-LRU list while on failure the 'table' object will be freed.
 [[nodiscard]] dberr_t row_create_table_for_mysql(
     dict_table_t *&table, const char *compression,
     const HA_CREATE_INFO *create_info, trx_t *trx, mem_heap_t *heap,
-    const lizard::Ha_table_hint *table_hint,
+    const komodo::Dict_table_hint *table_hint,
     const dd::Table *old_dd_tab = nullptr);
 
 /** Does an index creation operation for MySQL. TODO: currently failure
@@ -343,8 +343,8 @@ kept in non-LRU list while on failure the 'table' object will be freed.
                                              index columns, which are
                                              then checked for not being too
                                              large. */
-    const lizard::Ha_index_hint *index_hint, /*!< in: ddl index hints */
-    const lizard::Ha_table_hint *table_hint, /*!< in: ddl table hints */
+    const komodo::Dict_index_hint *index_hint, /*!< in: ddl index hints */
+    const komodo::Dict_table_hint *table_hint, /*!< in: ddl table hints */
     dict_table_t *handler /*!< in/out: table handler. */);
 
 /** Loads foreign key constraints for the table being created. This

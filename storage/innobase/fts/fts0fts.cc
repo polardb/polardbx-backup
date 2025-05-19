@@ -1802,7 +1802,7 @@ static dict_table_t *fts_create_in_mem_aux_table(const char *aux_table_name,
 static dict_table_t *fts_create_one_common_table(
     trx_t *trx, const dict_table_t *table, const char *fts_table_name,
     const char *fts_suffix, mem_heap_t *heap,
-    const lizard::Ha_table_hint *table_hint) {
+    const komodo::Dict_table_hint *table_hint) {
   dict_table_t *new_table = nullptr;
   dberr_t error;
   bool is_config = fts_suffix == FTS_SUFFIX_CONFIG;
@@ -1914,7 +1914,7 @@ CREATE TABLE $FTS_PREFIX_CONFIG
 @return DB_SUCCESS if succeed */
 dberr_t fts_create_common_tables(trx_t *trx, const dict_table_t *table,
                                  const char *name, bool skip_doc_id_index,
-                                 const lizard::Ha_table_hint *table_hint) {
+                                 const komodo::Dict_table_hint *table_hint) {
   dberr_t error;
   fts_table_t fts_table;
   char full_name[sizeof(fts_common_tables) / sizeof(char *)][MAX_FULL_NAME_LEN];
@@ -1982,7 +1982,7 @@ func_exit:
 @return DB_SUCCESS or error code */
 static dict_table_t *fts_create_one_index_table(
     trx_t *trx, const dict_index_t *index, fts_table_t *fts_table,
-    mem_heap_t *heap, const lizard::Ha_table_hint *table_hint) {
+    mem_heap_t *heap, const komodo::Dict_table_hint *table_hint) {
   dict_field_t *field;
   dict_table_t *new_table = nullptr;
   char table_name[MAX_FULL_NAME_LEN];
@@ -2274,7 +2274,7 @@ dberr_t fts_create_index_dd_tables(dict_table_t *table) {
 @return DB_SUCCESS or error code */
 dberr_t fts_create_index_tables_low(trx_t *trx, dict_index_t *index,
                                     const char *table_name, table_id_t table_id,
-                                    const lizard::Ha_table_hint *table_hint) {
+                                    const komodo::Dict_table_hint *table_hint) {
   ulint i;
   fts_table_t fts_table;
   dberr_t error = DB_SUCCESS;
@@ -2338,7 +2338,7 @@ CREATE TABLE $FTS_PREFIX_INDEX_[1-6](
 @param[in]      table_hint      ddl table hint from handler
 @return DB_SUCCESS or error code */
 dberr_t fts_create_index_tables(trx_t *trx, dict_index_t *index,
-                                const lizard::Ha_table_hint *table_hint) {
+                                const komodo::Dict_table_hint *table_hint) {
   dberr_t err;
   dict_table_t *table;
 

@@ -71,7 +71,7 @@
 #include "sql/window_lex.h"
 #include "thr_lock.h"
 
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/transaction/komodo0snapshot.h"
 
 class Item;
 class Item_cache;
@@ -433,14 +433,14 @@ class PT_table_factor_table_ident : public PT_table_reference {
   List<String> *opt_use_partition;
   const char *const opt_table_alias;
   List<Index_hint> *opt_key_definition;
-  lizard::Snapshot_hint *opt_snapshot_hint{nullptr};
+  komodo::Snapshot_hint *opt_snapshot_hint{nullptr};
 
  public:
   PT_table_factor_table_ident(Table_ident *table_ident_arg,
                               List<String> *opt_use_partition_arg,
                               const LEX_CSTRING &opt_table_alias_arg,
                               List<Index_hint> *opt_key_definition_arg,
-                              lizard::Snapshot_hint *opt_snapshot_hint_arg)
+                              komodo::Snapshot_hint *opt_snapshot_hint_arg)
       : table_ident(table_ident_arg),
         opt_use_partition(opt_use_partition_arg),
         opt_table_alias(opt_table_alias_arg.str),

@@ -24,7 +24,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file sql/lizard0recovery.cc
+/** @file sql/komodo0recovery.cc
  
   Transaction coordinator log recovery
 
@@ -33,15 +33,16 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "my_dbug.h"
 
-#include "sql/binlog/lizard0recovery.h"
+#include "sql/binlog/komodo0recovery.h"
 #include "sql/binlog/recovery.h"
-#include "sql/xa_specification.h"
+#include "sql/xa/komodo0xa0specification.h"
 
 #include "mysql/components/services/log_builtins.h"
 #include "sql/log_event.h"
 #include "sql/mysqld.h"
 
-namespace binlog {
+namespace komodo {
+
 /** Add binlog xa spec into spec list */
 void XA_spec_recovery::add(const my_xid xid,
                            const Binlog_xa_specification &spec) {
@@ -62,7 +63,7 @@ void log_gtid_set(Gtid_set *gtid_set, bool need_lock, const char *title) {
   my_free(str);
 }
 
-}  // namespace binlog
+}  // namespace komodo
 
 void binlog::Binlog_recovery::process_gtid_event(Gtid_log_event &ev) {
   this->m_is_malformed = this->m_in_transaction;
@@ -101,8 +102,8 @@ void binlog::Binlog_recovery::process_gcn_event(const Gcn_log_event &ev) {
 
 /** Gather internal commit xid and spec.*/
 void binlog::Binlog_recovery::gather_internal_xa_spec(
-    const my_xid xid, const Binlog_xa_specification &spec) {
-  XA_spec_list *spec_list = m_xa_spec_recovery.xa_spec_list();
+    const my_xid xid, const komodo::Binlog_xa_specification &spec) {
+  komodo::XA_spec_list *spec_list = m_xa_spec_recovery.xa_spec_list();
 
   /** Lookup first, XID didn't allowed to appear twice. */
   auto found = spec_list->commit_map()->find(xid);
@@ -117,8 +118,8 @@ void binlog::Binlog_recovery::gather_internal_xa_spec(
 
 /** Gather internal commit xid and spec.*/
 void binlog::Binlog_recovery::gather_external_xa_spec(
-    const XID &xid, const Binlog_xa_specification &spec) {
-  XA_spec_list *spec_list = m_xa_spec_recovery.xa_spec_list();
+    const XID &xid, const komodo::Binlog_xa_specification &spec) {
+  komodo::XA_spec_list *spec_list = m_xa_spec_recovery.xa_spec_list();
 
   auto found = spec_list->state_map()->find(xid);
   if (found != spec_list->state_map()->end()) {

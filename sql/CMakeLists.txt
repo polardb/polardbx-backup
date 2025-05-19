@@ -636,8 +636,8 @@ SET(SQL_SHARED_SOURCES
   xa/sql_xa_start.cc
   xa/transaction_cache.cc
   xa/xid_extract.cc
-  xa/lizard_xa_trx.cc
-  xa/lizard_xa_proc.cc
+  xa/komodo0xa0trx.cc
+  xa/komodo0xa0proc.cc
   common/component.cc
   package/package.cc
   package/package_cache.cc
@@ -692,12 +692,12 @@ SET(SQL_SHARED_SOURCES
   outline/outline_reload.cc
   timestamp_service.cc
   tso/tso_proc.cc
-  lizard/lizard_snapshot.cc
-  lizard/lizard_hb_freezer.cc
-  lizard_rpl_binlog_sender.cc
-  lizard_rpl_rli.cc
-  lizard/undo_proc.cc
-  lizard_sql_class.cc
+  transaction/komodo0snapshot.cc
+  transaction/komodo0hb0freezer.cc
+  komodo0rpl0binlog0sender.cc
+  komodo0rpl0rli.cc
+  transaction/komodo0undo0proc.cc
+  komodo0sql0class.cc
   # package/proc_cleanout.cc
 )
 
@@ -1091,7 +1091,7 @@ SET(BINLOG_SOURCE
   rpl_utility.cc
   sql_binlog.cc
   stream_cipher.cc
-  binlog/lizard0recovery.cc
+  binlog/komodo0recovery.cc
   gcn_log_event.cc
   )
 ADD_LIBRARY(binlog STATIC ${BINLOG_SOURCE})

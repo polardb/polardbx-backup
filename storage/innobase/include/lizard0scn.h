@@ -34,15 +34,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #define lizard0scn_h
 
 #include <utility>
+#include "ut0mutex.h"
+#include "mtr0types.h"
 
 #include "lizard0scn0types.h"
 #include "lizard0ut.h"
-#include "ut0mutex.h"
 
 
-#include "mtr0types.h"
-
-#include "sql/lizard/lizard_service.h"
+#include "komodo0service.h"
 
 /** The number gap of persist scn number into system tablespace */
 #define GCS_SCN_NUMBER_MAGIN 8192 

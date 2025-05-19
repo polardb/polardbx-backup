@@ -179,7 +179,7 @@ Error_log_throttle slave_ignored_err_throttle(
 
 #include "ppi/ppi_statement.h"
 
-#include "sql/xa/lizard_xa_trx.h"
+#include "sql/xa/komodo0xa0trx.h"
 #include "sql/gcn_log_event.h"
 #include "sql/raii/sentry.h"
 
@@ -2631,14 +2631,14 @@ Slave_worker *Log_event::get_slave_worker(Relay_log_info *rli) {
   Slave_worker *ret_worker = nullptr;
   char llbuff[22];
   Slave_committed_queue *gaq = rli->gaq;
-  lizard::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
+  komodo::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
       rli->get_b_events_before_gtid_mgr();
 #ifndef NDEBUG
   size_t b_ev_before_gtid_size = b_events_before_gtid_mgr.get_size();
 #endif
   DBUG_TRACE;
 
-  if (lizard::is_b_events_before_gtid(this)) {
+  if (komodo::is_b_events_before_gtid(this)) {
     b_events_before_gtid_mgr.mark_as_curr_group(this);
     return nullptr;
   }
@@ -3040,7 +3040,7 @@ Slave_worker *Log_event::get_slave_worker(Relay_log_info *rli) {
 
 int Log_event::apply_gtid_event(Relay_log_info *rli) {
   DBUG_TRACE;
-  lizard::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
+  komodo::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
       rli->get_b_events_before_gtid_mgr();
   size_t b_ev_before_gtid_size = b_events_before_gtid_mgr.get_size();
 
@@ -3099,7 +3099,7 @@ int Log_event::apply_event(Relay_log_info *rli) {
   bool parallel = false;
   enum enum_mts_event_exec_mode actual_exec_mode = EVENT_EXEC_PARALLEL;
   THD *rli_thd = rli->info_thd;
-  lizard::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
+  komodo::Begin_events_before_gtid_manager &b_events_before_gtid_mgr =
       rli->get_b_events_before_gtid_mgr();
 #ifndef NDEBUG
   size_t b_ev_before_gtid_size = b_events_before_gtid_mgr.get_size();
@@ -6601,7 +6601,7 @@ bool XA_prepare_log_event::do_commit(THD *thd_arg) {
   if (!one_phase) {
     /** Before applying XA end on the slave, trx slot should be also allocated
     if not. */
-    if ((error = lizard::xa::apply_trx_for_xa(thd, &xid, nullptr, nullptr))) {
+    if ((error = komodo::apply_trx_for_xa(thd, &xid, nullptr, nullptr))) {
       return error;
     }
 

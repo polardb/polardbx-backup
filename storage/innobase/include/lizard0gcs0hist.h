@@ -43,7 +43,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0scn0types.h"
 #include "lizard0mon.h"
 
-#include "sql/lizard/lizard_snapshot.h"
+#include "sql/transaction/komodo0snapshot.h"
 
 #ifdef UNIV_PFS_THREAD
 extern mysql_pfs_key_t scn_history_thread_key;
@@ -268,7 +268,7 @@ class CBuffer {
   template <typename T>
   struct Type_selector {};
 
-  Item *search(const Item *lhs, Type_selector<Snapshot_gcn_vision>) {
+  Item *search(const Item *lhs, Type_selector<komodo::Snapshot_gcn_vision>) {
     Item *ptr = biggest_less_than(lhs);
 #ifdef UNIV_DEBUG
     if (ptr != nullptr) {
@@ -278,7 +278,7 @@ class CBuffer {
     return ptr;
   }
 
-  Item *search(const Item *lhs, Type_selector<Snapshot_scn_vision>) {
+  Item *search(const Item *lhs, Type_selector<komodo::Snapshot_scn_vision>) {
     Item *ptr = biggest_less_equal_than(lhs);
 #ifdef UNIV_DEBUG
     if (ptr != nullptr) {
@@ -297,8 +297,8 @@ class CBuffer {
   CRing<Item> m_ring_min;
 };
 
-using Scn_buffer = CBuffer<Snapshot_scn_vision>;
-using Gcn_buffer = CBuffer<Snapshot_gcn_vision>;
+using Scn_buffer = CBuffer<komodo::Snapshot_scn_vision>;
+using Gcn_buffer = CBuffer<komodo::Snapshot_gcn_vision>;
 
 /** Commit snapshot buffer include all commit number */
 class CSnapshot_buffer {
@@ -313,11 +313,11 @@ class CSnapshot_buffer {
 
   void push(const commit_snap_t &snap);
 
-  Scn_buffer *get_buffer(Type_selector<Snapshot_scn_vision>) {
+  Scn_buffer *get_buffer(Type_selector<komodo::Snapshot_scn_vision>) {
     return &m_scn_buffer;
   }
 
-  Gcn_buffer *get_buffer(Type_selector<Snapshot_gcn_vision>) {
+  Gcn_buffer *get_buffer(Type_selector<komodo::Snapshot_gcn_vision>) {
     return &m_gcn_buffer;
   }
 

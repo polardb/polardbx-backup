@@ -1424,7 +1424,7 @@ static bool fill_index_from_dd(THD *thd, TABLE_SHARE *share,
   keyinfo->secondary_engine_attribute = LexStringDupRootUnlessEmpty(
       &share->mem_root, idx_obj->secondary_engine_attribute());
   assert(keyinfo->secondary_engine_attribute.length == 0);
-  keyinfo->se_attr_hint = idx_obj->se_attr_hint();
+  keyinfo->se_attrs = idx_obj->se_attrs();
   return (false);
 }
 
