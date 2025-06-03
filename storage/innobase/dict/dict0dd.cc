@@ -1601,7 +1601,14 @@ static dict_table_t *dd_table_open_on_id_low(THD *thd, MDL_ticket **mdl,
       dd::String_type schema;
       dd::String_type tablename;
       if (dc->get_table_name_by_se_private_id(handler_name, table_id, &schema,
-                                              &tablename)) {
+                                              &tablename, true)) {
+        return nullptr;
+      }
+      /* In order to rollback trxs of sequence tables properly in recovery, 
+         we need to acquire DD info of sequence engine again. */
+      if (schema.empty() &&
+          dc->get_table_name_by_se_private_id(
+              SEQUENCE_ENGINE_NAME.str, table_id, &schema, &tablename, false)) {
         return nullptr;
       }
 
@@ -1640,7 +1647,8 @@ static dict_table_t *dd_table_open_on_id_low(THD *thd, MDL_ticket **mdl,
       3) Table in InnoDB */
       bool same_name = not_table == is_part &&
                        (not_table || dd_table->se_private_id() == table_id) &&
-                       dd_table->engine() == handler_name;
+                       (dd_table->engine() == handler_name ||
+                        dd_table->engine() == SEQUENCE_ENGINE_NAME.str);
 
       /* Do more verification for partition table */
       if (same_name && is_part) {

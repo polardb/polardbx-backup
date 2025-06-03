@@ -1291,6 +1291,9 @@ static void row_undo_mod_parse_undo_rec(undo_node_t *node, THD *thd,
 
   if (node->table == nullptr) {
     /* Table was dropped */
+    lizard_info(ER_LIZARD) << "Ignore modify undo log for dropped table "
+                           << table_id << " in transaction " << node->trx->id
+                           << " when rollback";
     return;
   }
 
