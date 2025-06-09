@@ -38,6 +38,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 namespace lizard {
 
+extern bool srv_quick_purge_build_prev_version;
+
 /** Simulate a invalid vision which took as a faked asof query,
  * then trx_undo_prev_version_build will try to get prev image
  * until txn slot state was changed to purged.

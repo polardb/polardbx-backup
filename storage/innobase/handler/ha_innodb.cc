@@ -235,6 +235,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0undo0retent.h"
 #include "lizard0xa.h"
 #include "lizard0xa.h"  // srv_stop_purge_no_heartbeat_timeout, ...
+#include "lizard0row0vers.h"
 
 #include "sql/xa/komodo0xa0specification.h"
 #include "sql/dd/komodo0dd0policy0types.h"
@@ -23770,6 +23771,12 @@ static MYSQL_SYSVAR_ULONG(dbug_panda_index_id, lizard::dbug_panda_index_id,
                           NULL, 0, 0, ULONG_MAX, 0);
 #endif /* UNIV_DEBUG */
 
+static MYSQL_SYSVAR_BOOL(
+    quick_purge_build_prev_version,
+    lizard::srv_quick_purge_build_prev_version, PLUGIN_VAR_OPCMDARG,
+    "Whether to optimize building prev version for purge system", NULL, NULL,
+    true);
+
 static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(api_trx_level),
     MYSQL_SYSVAR(api_bk_commit_interval),
@@ -24027,6 +24034,7 @@ static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(dbug_panda_index_id),
 #endif /* UNIV_DEBUG */
     MYSQL_SYSVAR(encrypt_algorithm),
+    MYSQL_SYSVAR(quick_purge_build_prev_version),
     nullptr};
 
 mysql_declare_plugin(innobase){

@@ -36,6 +36,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 namespace lizard {
 
+bool srv_quick_purge_build_prev_version = true;
+
 /** Simulate a invalid vision which took as a faked asof query,
  * then trx_undo_prev_version_build will try to get prev image
  * until txn slot state was changed to purged.
@@ -47,9 +49,13 @@ namespace lizard {
 const Vision *row_vers_old_simulate_vision() {
   static komodo::Snapshot_scn_vision simulate_snapshot;
   static const Vision simulate_vision(&simulate_snapshot);
-  /** It's a faked as of scn vision to get prev version instead of purge vision.
-   */
-  return &simulate_vision;
+  if (srv_quick_purge_build_prev_version) {
+    return nullptr;
+  } else {
+    /** It's a faked as of scn vision to get prev version instead of purge
+     * vision. */
+    return &simulate_vision;
+  }
 }
 
 /** Jedge whether the cluster delete marked record still was needed.
