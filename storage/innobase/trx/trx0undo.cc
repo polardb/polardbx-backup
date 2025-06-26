@@ -69,6 +69,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "sql/binlog/komodo0binlog0xa0specification.h" 
 
+using std::min;
+
 /* How should the old versions in the history list be managed?
    ----------------------------------------------------------
 If each transaction is given a whole page for its update undo log, file
@@ -597,9 +599,11 @@ void trx_undo_write_xid(
                    static_cast<ulint>(xid->get_bqual_length()), MLOG_4BYTES,
                    mtr);
 
+  ut_a(xid->get_gtrid_length() + xid->get_bqual_length() <= XIDDATASIZE);
+
   mlog_write_string(log_hdr + TRX_UNDO_XA_XID,
                     reinterpret_cast<const byte *>(xid->get_data()),
-                    XIDDATASIZE, mtr);
+                    xid->get_gtrid_length() + xid->get_bqual_length(), mtr);
 }
 
 dberr_t trx_undo_gtid_add_update_undo(trx_t *trx, bool prepare, bool rollback) {
@@ -798,7 +802,13 @@ void trx_undo_read_xid(
   xid->set_bqual_length(
       static_cast<long>(mach_read_from_4(log_hdr + TRX_UNDO_XA_BQUAL_LEN)));
 
-  xid->set_data(log_hdr + TRX_UNDO_XA_XID, XIDDATASIZE);
+  /** Bug: xid flag was written by mistake when rollback. datasize is obsolete,
+   * so compatible with it. */
+  long datasize = xid->get_gtrid_length() + xid->get_bqual_length();
+
+  datasize = datasize >= 0 && datasize <= XIDDATASIZE ? datasize : XIDDATASIZE;
+
+  xid->set_data(log_hdr + TRX_UNDO_XA_XID, datasize);
 }
 
 /** Adds space for the XA XID after an undo log old-style header.
