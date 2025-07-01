@@ -356,7 +356,7 @@ static trx_rseg_t *trx_rseg_physical_initialize(
 
     /** Lizard: Retrieve the lowest SCN from history list. */
     commit_mark_t cmmt = lizard::trx_undo_hdr_read_cmmt(undo_log_hdr, mtr);
-    assert_commit_mark_allocated(cmmt);
+    ut_ad(cmmt.is_alloced());
     rseg->last_ommt = cmmt;
 
     rseg->last_del_marks =
@@ -516,7 +516,7 @@ trx_rseg_t *trx_rseg_mem_create(ulint id, space_id_t space_id,
 
     /** Lizard: Retrieve the lowest SCN from history list. */
     commit_mark_t cmmt = lizard::trx_undo_hdr_read_cmmt(undo_log_hdr, mtr);
-    assert_commit_mark_allocated(cmmt);
+    ut_ad(cmmt.is_alloced());
     rseg->last_ommt = cmmt;
 
 #ifdef UNIV_DEBUG

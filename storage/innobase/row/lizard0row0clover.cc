@@ -58,7 +58,9 @@ void row_upd_index_entry_clover_field(que_thr_t *thr, dtuple_t *entry,
     txn_desc = &txn_sys_t::instance()->txn_desc_temp;
   } else {
     trx_t *trx = thr_get_trx(thr);
-    assert_txn_desc_allocated(trx);
+    ut_ad(trx->txn_desc.is_slot_alloced());
+    ut_ad(trx->txn_desc.is_cmmt_initial());
+
     txn_desc = &trx->txn_desc;
   }
 
@@ -135,7 +137,7 @@ void row_upd_rec_clover_fields_low(rec_t *rec, page_zip_des_t *page_zip,
                                    const ulint *offsets, const scn_t scn,
                                    const undo_ptr_t uba, const gcn_t gcn) {
   ut_ad(index->is_clustered());
-  assert_undo_ptr_allocated(uba);
+  ut_ad(undo_addr_t::decode_is_allocated(uba));
 
   if (page_zip) {
     ulint pos = index->get_sys_col_pos(DATA_SCN_ID);
@@ -264,7 +266,7 @@ void row_get_clover_txn_rec(const rec_t *rec, const dict_index_t *index,
   txn_rec->gcn = trx_read_gcn(rec + offset);
 
   /** Confirm validation of txn rec. */
-  ut_ad(lizard::txn_rec_validate(txn_rec, index));
+  ut_ad(txn_rec->is_validate(index));
 }
 
 /**
@@ -277,7 +279,6 @@ void row_get_clover_txn_rec(const rec_t *rec, const dict_index_t *index,
 */
 bool row_clover_has_cleanout(const rec_t *rec, const dict_index_t *index,
                                     const ulint *offsets) {
-  undo_addr_t undo_addr;
   txn_rec_t txn_rec;
   ut_ad(index->is_clustered());
   ut_ad(!index->table->is_intrinsic());
@@ -287,9 +288,9 @@ bool row_clover_has_cleanout(const rec_t *rec, const dict_index_t *index,
   */
   if (rec_get_status(rec) == REC_STATUS_ORDINARY) {
     row_get_clover_txn_rec(rec, index, offsets, &txn_rec);
-    undo_addr.decode(txn_rec.undo_ptr);
+    undo_addr_t undo_addr(txn_rec.undo_ptr);
     /** UBA is valid */
-    undo_addr_validation(&undo_addr, index);
+    ut_ad(undo_addr.is_validate(index));
     /** commit */
     ut_a(txn_rec.is_committed());
     /** valid scn */
@@ -310,7 +311,6 @@ bool row_clover_has_cleanout(const rec_t *rec, const dict_index_t *index,
 */
 bool row_clover_is_valid(const rec_t *rec, const dict_index_t *index,
                          const ulint *offsets) {
-  undo_addr_t undo_addr;
   txn_rec_t txn_rec;
   ut_ad(index->is_clustered());
   ut_ad(!index->table->is_intrinsic());
@@ -321,11 +321,10 @@ bool row_clover_is_valid(const rec_t *rec, const dict_index_t *index,
   */
   if (rec_get_status(rec) == REC_STATUS_ORDINARY) {
     row_get_clover_txn_rec(rec, index, offsets, &txn_rec);
-
-    undo_addr.decode(txn_rec.undo_ptr);
+    undo_addr_t undo_addr(txn_rec.undo_ptr);
 
     /** UBA is valid */
-    undo_addr_validation(&undo_addr, index);
+    ut_ad(undo_addr.is_validate(index));
 
     /** Scn and trx state are matched */
     ut_a(txn_rec.is_active() == (txn_rec.scn == SCN_NULL));

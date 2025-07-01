@@ -60,8 +60,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0cleanout0safe.h"
 #include "lizard0gcs.h"
 #include "lizard0gp.h"
-#include "lizard0read0read.h"
-#include "lizard0scn.h"
+#include "lizard0gcs0read.h"
+#include "lizard0gcs0scn.h"
 #include "lizard0undo.h"
 #include "lizard0undo0retent.h"
 
@@ -1519,7 +1519,13 @@ static void sync_latch_meta_init() UNIV_NOTHROW {
 
   LATCH_ADD_MUTEX(XTRA_DATADIR_ITER_T_MUTEX, SYNC_MUTEX, PFS_NOT_INSTRUMENTED);
 
+  LATCH_ADD_MUTEX(TID_LIST, SYNC_NO_ORDER_CHECK, tid_list_mutex_key);
+
+  LATCH_ADD_MUTEX(TID_PERSIST, SYNC_NO_ORDER_CHECK, tid_persist_mutex_key);
+
   LATCH_ADD_MUTEX(SCN_LIST, SYNC_NO_ORDER_CHECK, scn_list_mutex_key);
+
+  LATCH_ADD_MUTEX(SCN_PERSIST, SYNC_NO_ORDER_CHECK, scn_persist_mutex_key);
 
   LATCH_ADD_MUTEX(GCN_ORDER, SYNC_NO_ORDER_CHECK, gcn_order_mutex_key);
 

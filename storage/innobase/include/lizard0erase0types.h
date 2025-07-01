@@ -42,7 +42,8 @@ struct txn_cursor_t {
   /** TXN address */
   slot_addr_t txn_addr;
 
-  txn_cursor_t() : trx_id(0), txn_addr() {}
+  txn_cursor_t(trx_id_t trx_id_arg, slot_ptr_t slot_ptr)
+      : trx_id(trx_id_arg), txn_addr(slot_ptr) {}
 };
 
 namespace lizard {

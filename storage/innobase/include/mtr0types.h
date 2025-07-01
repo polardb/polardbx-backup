@@ -283,6 +283,9 @@ enum mlog_id_t {
   /** create a panda compact index page */
   MLOG_COMP_PAGE_CREATE_PANDA = 86,
 
+  /** Lizard: SCN metadata when commit. */
+  MLOG_SCN_METADATA = 87,
+
   /** Lizard: update clover fields (scn, uba, gcn) after 8029 */
   MLOG_REC_CLUST_CLOVER_UPDATE = 100,
 

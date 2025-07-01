@@ -24,18 +24,19 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file include/lizard0read0read.h
+/** @file include/lizard0gcs0read.h
  Lizard vision
 
  Created 3/30/2020 zanye.zjy
  *******************************************************/
 
-#ifndef lizard0read0read_h
-#define lizard0read0read_h
+#ifndef lizard0gcs0read_h
+#define lizard0gcs0read_h
 
-#include "lizard0read0types.h"
+#include "lizard0gcs0read0types.h"
+#include "univ.i"
 
-/** How many lists in VisionContainer */
+/** How many lists in CVision */
 #define VISION_CONTAINER_N_LISTS 32
 
 #ifdef UNIV_PFS_MUTEX
@@ -51,8 +52,7 @@ namespace lizard {
 /** Only verify commit snapshot correct. */
 extern bool srv_vision_use_commit_snapshot_debug;
 
-class VisionContainer {
-
+class CVision {
   typedef UT_LIST_BASE_NODE_T(Vision, list) vision_list_t;
 
   class VisionList {
@@ -92,7 +92,7 @@ class VisionContainer {
   };
 
  public:
-  explicit VisionContainer(ulint _n_lists);
+  explicit CVision(ulint _n_lists);
 
   /**
     Add a element.
@@ -113,7 +113,8 @@ class VisionContainer {
 
     @param[out]		the earliest entry undestructed element
   */
-  void clone_oldest_vision(Vision *vision);
+  void clone_oldest_vision(
+      Vision *vision IF_DEBUG(, bool enable_traverse = false));
 
   /**
     Get total size of all active vision
@@ -123,13 +124,12 @@ class VisionContainer {
   ulint size() const;
 
   bool inited() const { return m_inited; }
-  void init() { m_inited = true; }
 
  private:
   /** Disable copy */
-  VisionContainer(VisionContainer const &) = delete;
-  VisionContainer(VisionContainer const &&) = delete;
-  void operator=(VisionContainer const &) = delete;
+  CVision(CVision const &) = delete;
+  CVision(CVision const &&) = delete;
+  void operator=(CVision const &) = delete;
 
  private:
   /** How many partitioned lists */
@@ -147,43 +147,6 @@ class VisionContainer {
   /** All the list has been created */
   bool m_inited;
 };
-
-/** Global visions */
-extern VisionContainer *vision_container;
-
-/**
-  Assign vision for an active trancaction.
-
-  @param[in]		the transaction to assign vision
-*/
-void trx_vision_open(trx_t *trx);
-
-/**
-  Release the corresponding element.
-
-  @param[in]		the element will be released
-*/
-void trx_vision_release(Vision *vision);
-
-/**
-  Get the earliest undestructed element.
-
-  @param[out]		the earliest entry undestructed element
-*/
-void trx_clone_oldest_vision(Vision *vision);
-
-/**
-  Get total size of all active vision
-
-  @retval       total size of all active vision
-*/
-ulint trx_vision_container_size();
-
-/** New and init the vision_container */
-void trx_vision_container_init();
-
-/** Destroy the vision_container */
-void trx_vision_container_destroy();
 
 }  // namespace lizard
 

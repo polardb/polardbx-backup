@@ -911,7 +911,8 @@ static inline bool row_sel_test_other_conds(
        * temp-table and so read of temp-table is always consistent read. */
     } else if (!lock_clust_rec_cons_read_sees(clust_rec, index, offsets,
                                               /** TODO: Add cleanout logic */
-                                              nullptr, node->vision)) {
+                                              nullptr, node->vision,
+                                              thr_get_trx(thr))) {
       err = row_sel_build_prev_vers(node->vision, index, clust_rec, &offsets,
                                     &heap, &plan->lizard_old_vers_heap,
                                     &old_vers, mtr);
@@ -1426,7 +1427,7 @@ static ulint row_sel_try_search_shortcut(
     if (!lizard::lock_clust_or_panda_rec_cons_read_sees(
             rec, index, offsets,
             /**TODO: Add cleanout logic */
-            nullptr, node->vision)) {
+            nullptr, node->vision, trx)) {
       ret = SEL_RETRY;
       goto func_exit;
     }
@@ -1797,7 +1798,7 @@ skip_lock:
       if (!lizard::lock_clust_or_panda_rec_cons_read_sees(
               rec, index, offsets,
               /**TODO: cleanout logic */
-              nullptr, node->vision)) {
+              nullptr, node->vision, thr_get_trx(thr))) {
         err = row_sel_build_prev_vers(
             node->vision, index, rec, &offsets, &heap,
             (index->is_clustered() ? &plan->lizard_old_vers_heap
@@ -3161,10 +3162,10 @@ non-clustered index. Does the necessary locking.
   rec_t *old_vers;
   dberr_t err;
   trx_t *trx;
-  Cleanout_ctx_t cctx(prebuilt->pcur);
 
   *out_rec = nullptr;
   trx = thr_get_trx(thr);
+  Cleanout_ctx_t cctx(trx, prebuilt->pcur);
 
   row_build_row_ref_in_tuple(prebuilt->clust_ref, rec, sec_index, *offsets);
 
@@ -3394,7 +3395,7 @@ clust_rec_found:
 
     } else if (!lock_clust_rec_cons_read_sees(clust_rec, clust_index, *offsets,
                                               prebuilt->clust_pcur,
-                                              trx_get_vision(trx))) {
+                                              trx_get_vision(trx), trx)) {
       if (clust_rec != cached_clust_rec) {
         /* The following call returns 'offsets' associated with 'old_vers' */
         err = row_sel_build_prev_vers_for_mysql(
@@ -3844,7 +3845,7 @@ static ulint row_sel_try_search_shortcut_for_mysql(
      * from different connections cannot simultaneously operate on same
      * temp-table and so read of temp-table is always consistent read. */
   } else if (!lock_clust_rec_cons_read_sees(rec, index, *offsets, pcur,
-                                            trx_get_vision(trx))) {
+                                            trx_get_vision(trx), trx)) {
     return (SEL_RETRY);
   }
 
@@ -5481,7 +5482,7 @@ rec_loop:
           }
         }
       } else if (!lizard::lock_clust_or_panda_rec_cons_read_sees(
-                     rec, index, offsets, pcur, trx_get_vision(trx))) {
+                     rec, index, offsets, pcur, trx_get_vision(trx), trx)) {
         rec_t *old_vers;
         /* The following call returns 'offsets' associated with 'old_vers' */
         err = row_sel_build_prev_vers_for_mysql(

@@ -24,19 +24,20 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file include/lizard0scn0types.h
- Lizard scn number type declaration.
+/** @file include/lizard0cmmt0types.h
+ Lizard commit number type declaration.
 
  Created 2020-03-27 by Jianwei.zhao
  *******************************************************/
-#ifndef lizard0scn0types_h
-#define lizard0scn0types_h
+#ifndef lizard0cmmt0types_h
+#define lizard0cmmt0types_h
 
 #include <utility>
 
 #include "univ.i"
 
 #include "lizard0gcs0service.h"
+#include "lizard0ut.h"
 
 /**------------------------------------------------------------------------*/
 /** Predefined SCN */
@@ -168,6 +169,21 @@ struct commit_mark_t {
     return scn == SCN_UNDO_LOST && us == US_UNDO_LOST && gcn == GCN_UNDO_LOST;
   }
 
+  bool is_alloced() const {
+    if (scn > 0 && scn <= SCN_MAX && us > 0 && us <= US_MAX && gcn > 0 &&
+        gcn <= GCN_MAX) {
+      return true;
+    }
+    return false;
+  }
+
+  bool is_initial() const {
+    if (scn == SCN_NULL && us == US_NULL && gcn == GCN_NULL) {
+      return true;
+    }
+    return false;
+  }
+
   scn_t scn;
   utc_t us;
   gcn_t gcn;
@@ -176,7 +192,7 @@ struct commit_mark_t {
   csr_t csr;
 
   /** Copy gcn state to gcn_tuple_t */
-  void copy_to_gcn(gcn_tuple_t &tuple) const;
+  void copy_to_gcn(gcn_tuple_t &tuple) const { tuple = {gcn, csr}; }
 };
 
 /** Compare function */
@@ -206,6 +222,9 @@ struct commit_order_t {
   gcn_t gcn;
 
   commit_order_t() : scn(0), us(0), gcn(0) {}
+
+  commit_order_t(scn_t scn_arg, utc_t us_arg, gcn_t gcn_arg)
+      : scn(scn_arg), us(us_arg), gcn(gcn_arg) {}
 
   void set_null() {
     scn = 0;
@@ -239,9 +258,12 @@ struct proposal_mark_t {
   proposal_mark_t(const gcn_tuple_t &tuple) : gcn(tuple.gcn), csr(tuple.csr) {}
 
   /** Copy gcn state to gcn_tuple_t */
-  void copy_to_gcn(gcn_tuple_t &my_gcn) const;
+  void copy_to_gcn(gcn_tuple_t &tuple) const { tuple = {gcn, csr}; }
 
   bool is_null() const { return gcn == GCN_NULL; }
+
+  bool is_initial() const { return gcn == GCN_NULL; }
+  bool is_alloced() const { return gcn >= GCN_INITIAL && gcn <= GCN_MAX; }
 
   void reset() {
     gcn = GCN_NULL;
@@ -257,19 +279,5 @@ const proposal_mark_t PMMT_INVALID(GCN_UNDO_INVALID, CSR_AUTOMATIC);
 inline bool operator==(const proposal_mark_t &lhs, const proposal_mark_t &rhs) {
   return lhs.gcn == rhs.gcn && lhs.csr == rhs.csr;
 }
-
-/** Commit scn state */
-enum scn_state_t {
-  SCN_STATE_INITIAL,   /** {SCN_NULL, US_NULL}*/
-  SCN_STATE_ALLOCATED, /** 0 < scn < SCN_MAX, 0 < utc < US_MAX */
-  SCN_STATE_INVALID    /** NONE of initial or allocated */
-};
-
-/** Proposal gcn state */
-enum proposal_state_t {
-  PROPOSAL_STATE_NULL,
-  PROPOSAL_STATE_ALLOCATED,
-  PROPOSAL_STATE_INVALID
-};
 
 #endif

@@ -19,47 +19,29 @@ Copyright (c) 2018, 2021, Alibaba and/or its affiliates. All rights reserved.
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
 *****************************************************************************/
-/** @file include/lizard0tcn.h
+/** @file include/lizard0cmmt0cache.h
   Lizard transaction commit number cache
 
  Created 2021-11-05 by Jianwei.zhao
  *******************************************************/
 
-#ifndef lizard0tcn_h
-#define lizard0tcn_h
+#ifndef lizard0cmmt0cache_h
+#define lizard0cmmt0cache_h
 
 #include "hash0hash.h"
 
-#include "lizard0tcn0types.h"
+#include "lizard0cmmt0cache0types.h"
 #include "lizard0mon.h"
-#include "lizard0scn.h"
-#include "lizard0scn0types.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0undo0types.h"
 #include "lizard0txn0rec.h"
 
 #include "rem0types.h"
 #include "trx0types.h"
 
-struct buf_pool_t;
-
-struct trx_t;
-struct btr_pcur_t;
-struct dict_index_t;
-
-/** Block level is deprecated */
-enum tcn_cache_level { NONE_LEVEL = 0, GLOBAL_LEVEL, BLOCK_LEVEL };
-enum tcn_block_cache_type { BLOCK_LRU = 0, BLOCK_RANDOM };
-
 namespace lizard {
 
-extern ulong srv_tcn_cache_level;
-extern ulong srv_tcn_block_cache_type;
-extern bool srv_tcn_cache_replace_after_commit;
-extern longlong srv_tcn_cache_size;
-extern const longlong srv_tcn_cache_def_size;
-extern const longlong srv_tcn_cache_max_size;
-
-typedef struct tcn_t {
+struct tcn_t {
  public:
   /** Transaction system commit number that has committed. */
   scn_t scn;
@@ -86,69 +68,107 @@ typedef struct tcn_t {
     trx_id = txn_rec.trx_id;
     scn = txn_rec.scn;
     gcn = txn_rec.gcn;
-    csr = undo_ptr_get_csr(txn_rec.undo_ptr);
-    is_slave = undo_ptr_is_slave(txn_rec.undo_ptr);
+    csr = undo_addr_t::decode_csr(txn_rec.undo_ptr);
+    is_slave = undo_addr_t::decode_slave(txn_rec.undo_ptr);
     status = status_arg;
   }
+
   explicit tcn_t(const trx_id_t id, const commit_mark_t &cmmt,
                  const undo_ptr_t &undo_ptr, const txn_status_t &status_arg) {
     trx_id = id;
     scn = cmmt.scn;
     gcn = cmmt.gcn;
-    csr = undo_ptr_get_csr(undo_ptr);
-    is_slave = undo_ptr_is_slave(undo_ptr);
+    csr = undo_addr_t::decode_csr(undo_ptr);
+    is_slave = undo_addr_t::decode_slave(undo_ptr);
     status = status_arg;
 
     ut_ad(csr == cmmt.csr && status != txn_status_t::ACTIVE);
   }
+
   trx_id_t key() const { return trx_id; }
-} tcn_t;
+};
 
 static_assert(sizeof(tcn_t) == 24, "tcn_t sizeof must be 24 bytes.");
 
-using Cache_tcn = Cache_interface<trx_id_t, tcn_t>;
+/** Transaction commit number cache. */
+template <typename Cache_type, typename Stat_type>
+class CCache {
+ private:
+  using Cache_iface = Cache_interface<trx_id_t, tcn_t>;
+  using ulint_ctr_1_t = ib_counter_t<ulint, 1, single_indexer_t>;
 
-using Global_tcn = Atomic_linear_array<trx_id_t, tcn_t>;
+ public:
+  CCache(ulint n_entry)
+      : m_n_entry(0), m_cache(nullptr), m_n_hit(), m_n_miss() {
+    if (n_entry != 0) {
+      m_n_entry = n_entry;
+      m_cache = ut::new_withkey<Cache_type>(
+          ut::make_psi_memory_key(tcn_mem_key), m_n_entry, tcn_mem_key);
+    }
+  }
 
-/** Search from tcn cache and overwrite the txn rec include
- * [UBA flag, scn, gcn]
- *
- * @param[in/out]   txn rec
- * @param[in/out]   txn lookup status
- *
- * @retval          cache hit or not
- * */
-bool trx_search_tcn(txn_rec_t *txn_rec, txn_status_t *txn_status);
+  virtual ~CCache() {
+    if (m_cache) {
+      ut::delete_(m_cache);
+      m_cache = nullptr;
+      m_n_entry = 0;
+    }
+  }
 
-/** Cache Commit Number if txn_rec was looked up.
- *
- * @param[in]	txn rec info that looked up
- * @param[in]	txn status */
-void trx_cache_tcn(const txn_rec_t &txn_rec, const txn_status_t &status);
+  ulint size() const { return m_n_entry * sizeof(tcn_t); }
 
-/** Cache Commit Number after trx commit.
- *
- * @param[in]	Committed trx
- * @param[in]	Allocated commit number
- */
-void trx_cache_tcn(const trx_t *trx, bool serialised);
+  /** Search from tcn cache and overwrite the txn rec include
+   * [UBA flag, scn, gcn]
+   *
+   * @param[in/out]   txn rec
+   * @param[in/out]   txn lookup status
+   *
+   * @retval          cache hit or not
+   * */
+  bool find(txn_rec_t *txn_rec, txn_status_t *txn_status);
 
-/** Get the number of tcn entries according to the srv_tcn_cache_size. */
-ulong tcn_cache_size_align();
+  /** Cache Commit Number if txn_rec was looked up.
+   *
+   * @param[in]	txn rec info that looked up
+   * @param[in]	txn status */
+  void insert(const txn_rec_t &txn_rec, const txn_status_t &status);
 
-extern Cache_tcn *global_tcn_cache;
+  /** Cache Commit Number after trx commit.
+   *
+   * @param[in]	Committed trx
+   * @param[in]	Allocated commit number
+   */
+  void insert(const trx_t *trx, bool serialised);
+
+  ulint hit_counter() { return m_n_hit; }
+  ulint miss_counter() { return m_n_miss; }
+  ulint write_counter() { return m_n_write; }
+
+ private:
+  /** How many tcn_t entries. */
+  ulint m_n_entry;
+  /** Cache implemention*/
+  Cache_iface *m_cache;
+  /** Hit counter when search */
+  Stat_type m_n_hit;
+  /** Miss counter when search */
+  Stat_type m_n_miss;
+  /** write counter when commit or replacement. */
+  Stat_type m_n_write;
+};
+
+/**Stat type include 64 ulint slot.*/
+using ulint_ctr_64_t = ib_counter_t<ulint, 64>;
+/** Stat type ulint */
+using ulint_ctr_1_t = ib_counter_t<ulint, 1, single_indexer_t>;
+
+/** Commit cache that use atomic array */
+using Atomic_ccache =
+    CCache<Atomic_linear_array<trx_id_t, tcn_t>, ulint_ctr_64_t>;
+
+/** Commit cache that use normal array without thread safe. */
+using Plain_ccache = CCache<Pure_linear_array<trx_id_t, tcn_t>, ulint_ctr_1_t>;
 
 }  // namespace lizard
-
-#define TCN_CACHE_AGGR(TYPE, WHAT)    \
-  do {                                \
-    if (!lizard::stat_enabled) break; \
-    if (TYPE == NONE_LEVEL) {         \
-    } else if (TYPE == BLOCK_LEVEL) { \
-      BLOCK_TCN_CACHE_##WHAT;         \
-    } else {                          \
-      GLOBAL_TCN_CACHE_##WHAT;        \
-    }                                 \
-  } while (0)
 
 #endif

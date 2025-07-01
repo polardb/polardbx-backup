@@ -84,7 +84,7 @@ class All_locks_iterator {
   @return true iff the iterator is done, and calling it again will not provide
   any further results */
   bool iterate_over_next_batch(
-      const std::function<void(const lock_t &lock)> &f);
+      const std::function<bool(const lock_t &lock)> &f);
 
  private:
   /** This iterator moves through the following stages, where the move to next

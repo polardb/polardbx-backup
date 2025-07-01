@@ -304,6 +304,9 @@ void gp_wait_check_and_cancel(gp_slot_t *slot) {
 
     gp_mutex_exit();
     trx_mutex_exit(trx);
+
+    /** Aggregate query timeout. */
+    lizard::generic_stats.query_wait_timeout.inc();
   }
 }
 /**----------------------- GP transaction ----------------------------*/
@@ -409,6 +412,7 @@ void gp_release_slot(gp_slot_t *slot) {
 void gp_wait_suspend_thread(trx_t *trx) {
   gp_slot_t *slot;
   gp_state_t *gp_state;
+  std::chrono::steady_clock::time_point start_time;
 
   const auto wait_timeout = trx_gp_wait_timeout_get(trx);
 
@@ -436,6 +440,10 @@ void gp_wait_suspend_thread(trx_t *trx) {
   gp_wait_mutex_exit();
   trx_mutex_exit(trx);
 
+  /**Aggregate wait count. */
+  lizard::generic_stats.query_wait_count.inc();
+  start_time = std::chrono::steady_clock::now();
+
   bool was_declared_inside_innodb = trx->declared_to_be_inside_innodb;
   if (was_declared_inside_innodb) {
     srv_conc_force_exit_innodb(trx);
@@ -455,6 +463,13 @@ void gp_wait_suspend_thread(trx_t *trx) {
   assert_gp_state_initial(trx);
 
   gp_release_slot(slot);
+
+  /** Aggregate wait time. */
+  const auto diff_time = std::chrono::steady_clock::now() - start_time;
+  lizard::generic_stats.query_wait_time.add(
+      std::chrono::duration_cast<std::chrono::microseconds>(diff_time).count());
+  /* Record the lock wait time for this thread */
+  thd_set_lock_wait_time(trx->mysql_thd, diff_time);
 
   ut_a(trx->gp_error_state != DB_GP_WAIT);
 }
@@ -489,7 +504,7 @@ bool gp_clust_or_panda_rec_cons_read_sees(
   ut_ad(txn_layout_is_arranged(layout));
 
   txn_rec_t txn_rec(rec, index, offsets, layout);
-  Cleanout_ctx_t cctx(pcur);
+  Cleanout_ctx_t cctx(trx, pcur);
 
   /** Try to see optimistically. */
   if (txn_rec_try_see(&txn_rec, layout, vision, cctx(MTR_LOG_NONE))) {

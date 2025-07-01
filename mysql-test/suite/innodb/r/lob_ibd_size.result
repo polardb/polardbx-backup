@@ -20,6 +20,7 @@ FLUSH TABLES `t` FOR EXPORT;
 UNLOCK TABLES;
 SET @fs1 = (SELECT file_size FROM information_schema.innodb_tablespaces
 WHERE name = 'test/t');
+SET GLOBAL INNODB_PURGE_RUN_NOW=ON;
 START TRANSACTION;
 CALL p(20);
 COMMIT;
@@ -31,6 +32,7 @@ SET @growing = (SELECT (@fs2 - @fs1));
 SELECT @growing;
 @growing
 0
+SET GLOBAL INNODB_PURGE_RUN_NOW=ON;
 START TRANSACTION;
 CALL p(20);
 ROLLBACK;

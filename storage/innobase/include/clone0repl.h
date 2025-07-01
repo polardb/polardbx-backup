@@ -32,14 +32,16 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef CLONE_REPL_INCLUDE
 #define CLONE_REPL_INCLUDE
 
-#include <vector>
 #include "clone0monitor.h"
+#include "lizard0gcs0scn.h"
 #include "os0thread-create.h"
 #include "sql/rpl_gtid.h"
 #include "srv0srv.h"
 #include "srv0start.h"
 #include "trx0sys.h"
-#include "lizard0scn.h"
+#include <vector>
+
+#include "lizard0cmmt0types.h"
 
 class Clone_persist_gtid;
 

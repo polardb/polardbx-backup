@@ -148,10 +148,12 @@ class Proc_purge_status : public Proc {
     COLUMN_CURRENT_SCN = 1,
     COLUMN_CURRENT_GCN = 2,
     COLUMN_PURGED_SCN = 3,
-    COLUMN_PURGED_GCN = 4,
-    COLUMN_ERASED_SCN = 5,
-    COLUMN_ERASE_GCN = 6,
-    COLUMN_LAST = 7
+    COLUMN_PURGED_US = 4,
+    COLUMN_PURGED_GCN = 5,
+    COLUMN_ERASED_SCN = 6,
+    COLUMN_ERASED_US = 7,
+    COLUMN_ERASED_GCN = 8,
+    COLUMN_LAST = 9
   };
 
  public:
@@ -163,9 +165,12 @@ class Proc_purge_status : public Proc {
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("CURRENT_SCN"), 0},
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("CURRENT_GCN"), 0},
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("PURGED_SCN"), 0},
+        {MYSQL_TYPE_DATETIME, C_STRING_WITH_LEN("PURGED_UTC"), 64},
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("PURGED_GCN"), 0},
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_SCN"), 0},
-        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_GCN"), 0}};
+        {MYSQL_TYPE_DATETIME, C_STRING_WITH_LEN("ERASED_UTC"), 64},
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_GCN"), 0}
+    };
 
     for (size_t i = 0; i < COLUMN_LAST; i++) {
       m_columns.assign_at(i, elements[i]);

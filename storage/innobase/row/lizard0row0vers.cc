@@ -79,7 +79,7 @@ bool row_clust_vers_must_preserve_del_marked(txn_rec_t *txn_rec,
 
   /** delete marked record will be not inherited after ddl, so table->is_2pp is
    * safe here. */
-  bool missing = txn_rec_is_missing_history(txn_rec, table->is_2pp, &mtr);
+  bool missing = txn_slot_is_missing_history(txn_rec, table->is_2pp, &mtr);
 
   mtr_commit(&mtr);
   return !missing;
@@ -102,7 +102,7 @@ bool row_panda_vers_must_preserve_del_marked(txn_rec_t *txn_rec) {
 
   mtr_start(&mtr);
 
-  bool missing = txn_rec_is_missing_history(txn_rec, false, &mtr);
+  bool missing = txn_slot_is_missing_history(txn_rec, false, &mtr);
 
   mtr_commit(&mtr);
   return !missing;

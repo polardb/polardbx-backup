@@ -3313,6 +3313,8 @@ static ulint recv_parse_log_rec(mlog_id_t *type, byte *ptr, byte *end_ptr,
                                 space_id_t *space_id, page_no_t *page_no,
                                 byte **body) {
   byte *new_ptr;
+  scn_meta_t scn_meta;
+  gcn_meta_t gcn_meta;
 
   *body = nullptr;
 
@@ -3377,14 +3379,25 @@ static ulint recv_parse_log_rec(mlog_id_t *type, byte *ptr, byte *end_ptr,
     case MLOG_GCN_METADATA:
     case MLOG_GCN_METADATA | MLOG_SINGLE_REC_FLAG:
 
-      gcn_t gcn = GCN_NULL;
-
-      new_ptr =
-          lizard::mlog_parse_initial_gcn_log_record(ptr, end_ptr, type, &gcn);
+      new_ptr = lizard::GCN::GcnPersister::mlog_parse_initial_gcn_log_record(
+          ptr, end_ptr, type, &gcn_meta);
 
       if (new_ptr != nullptr) {
         recv_sys->cn_recover->need_recovery(true);
-        recv_sys->cn_recover->recover_gcn(gcn);
+        recv_sys->cn_recover->recover_gcn(gcn_meta);
+      }
+
+      return new_ptr == nullptr ? 0 : new_ptr - ptr;
+
+    case MLOG_SCN_METADATA:
+    case MLOG_SCN_METADATA | MLOG_SINGLE_REC_FLAG:
+
+      new_ptr = lizard::SCN::ScnPersister::mlog_parse_initial_scn_log_record(
+          ptr, end_ptr, type, &scn_meta);
+
+      if (new_ptr != nullptr) {
+        recv_sys->cn_recover->need_recovery(true);
+        recv_sys->cn_recover->recover_scn(scn_meta);
       }
 
       return new_ptr == nullptr ? 0 : new_ptr - ptr;
@@ -3564,6 +3577,7 @@ static bool recv_single_rec(byte *ptr, byte *end_ptr) {
     case MLOG_FILE_EXTEND:
     case MLOG_TABLE_DYNAMIC_META:
     case MLOG_GCN_METADATA:
+    case MLOG_SCN_METADATA:
 
       /* These were already handled by
       recv_parse_log_rec() and
@@ -3713,6 +3727,7 @@ static bool recv_multi_rec(byte *ptr, byte *end_ptr) {
       case MLOG_FILE_EXTEND:
       case MLOG_TABLE_DYNAMIC_META:
       case MLOG_GCN_METADATA:
+      case MLOG_SCN_METADATA:
         /* case MLOG_TRUNCATE: Disabled for WL6378 */
         /* These were already handled by
         recv_parse_or_apply_log_rec_body(). */
@@ -4751,7 +4766,7 @@ MetadataRecover *recv_recovery_from_checkpoint_finish(bool aborting) {
     metadata = nullptr;
   }
 
-  recv_sys->cn_recover->apply_gcn();
+  recv_sys->cn_recover->apply_cmmt();
 
   recv_sys_free();
 
@@ -5008,6 +5023,9 @@ const char *get_mlog_string(mlog_id_t type) {
 
     case MLOG_COMP_PAGE_CREATE_PANDA:
       return "MLOG_COMP_PAGE_CREATE_PANDA";
+
+    case MLOG_SCN_METADATA:
+      return ("MLOG_SCN_METADATA");
 
     case MLOG_TEST:
       return "MLOG_TEST";

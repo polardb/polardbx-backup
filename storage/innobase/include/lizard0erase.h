@@ -77,9 +77,6 @@ class THD;
 
 typedef purge_iter_t erase_iter_t;
 
-/** erased_scn is not valid */
-constexpr scn_t ERASED_SCN_INVALID = SCN_NULL;
-
 namespace lizard {
 
 struct trx_erase_t {
@@ -135,16 +132,9 @@ struct trx_erase_t {
   /** Heap for reading the undo log records */
   mem_heap_t *heap;
 
-  /** All transactions whose scn <= erased_scn must have been erased.
-  Only the erase sys coordinator thread and recover thread can modify it. */
-  std::atomic<scn_t> erased_scn;
-
-  /** Similar with erased_scn */
-  lizard::Erased_gcn erased_gcn;
-
   /** Binary min-heap, ordered on UpdateUndoRseg::scn. It is protected
   by the pq_mutex */
-  lizard::erase_heap_t *erase_heap;
+  erase_heap_t *erase_heap;
 
   /** Mutex protecting erase_heap */
   PQMutex pq_mutex;
@@ -215,14 +205,7 @@ static inline bool trx_erase_check_limit() {
              erase_sys->limit.undo_rseg_space))));
 }
 
-/**
-  precheck if txn of the row is erased, without really reading txn
-
-  @param[in]    txn_rec     the current row to be checked
-
-  @retval       bool        true if the corresponding txn has been erased
-*/
-bool txn_rec_is_erased_by_precheck(const txn_rec_t *txn_rec);
+scn_t trx_erase_boot_erased_scn();
 
 /**
  * Initializes the erase heap and related members in rseg.

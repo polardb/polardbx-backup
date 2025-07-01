@@ -213,32 +213,32 @@ static bool innobase_register_xa_group(THD *thd) {
   return !closed;
 }
 
-uint64 innobase_load_gcn() { return lizard::gcs_load_gcn(); }
+gcn_t innobase_load_gcn() { return lizard::gcs_load_gcn(); }
 
-uint64 innobase_load_scn() { return lizard::gcs_load_scn(); }
+scn_t innobase_load_scn() { return lizard::gcs_load_scn(); }
 
 bool innobase_snapshot_scn_too_old(scn_t scn, bool flashback_area) {
   if (flashback_area) {
-    return scn < lizard::erase_sys->erased_scn.load();
+    return scn < lizard::gcs_clean_erased_scn();
   } else {
-    return scn < purge_sys->purged_scn.load();
+    return scn < lizard::gcs_clean_purged_scn();
   }
 }
 
 bool innobase_snapshot_automatic_gcn_too_old(gcn_t gcn,
                                              bool flashback_area) {
   if (flashback_area) {
-    return gcn < lizard::erase_sys->erased_gcn.get();
+    return gcn < lizard::gcs_clean_erased_gcn();
   } else {
-    return gcn < purge_sys->purged_gcn.get();
+    return gcn < lizard::gcs_clean_purged_gcn();
   }
 }
 
 bool innobase_snapshot_assigned_gcn_too_old(gcn_t gcn, bool flashback_area) {
   if (flashback_area) {
-    return gcn <= lizard::erase_sys->erased_gcn.get();
+    return gcn <= lizard::gcs_clean_erased_gcn();
   } else {
-    return gcn <= purge_sys->purged_gcn.get();
+    return gcn <= lizard::gcs_clean_purged_gcn();
   }
 }
 

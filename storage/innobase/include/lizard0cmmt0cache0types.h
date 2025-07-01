@@ -19,38 +19,38 @@ Copyright (c) 2018, 2021, Alibaba and/or its affiliates. All rights reserved.
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
 *****************************************************************************/
-/** @file include/lizard0tcn0types.h
+/** @file include/lizard0cmmt0cache0types.h
   Lizard tcn cache types
 
  Created 2021-11-05 by Jianwei.zhao
  *******************************************************/
-#ifndef lizard0tcn0types_h
-#define lizard0tcn0types_h
+#ifndef lizard0cmmt0cache0types_h
+#define lizard0cmmt0cache0types_h
 
 #include "univ.i"
 
 namespace lizard {
 
 /** Cache interface */
-template <typename Key, typename Value>
+template <typename K, typename V>
 class Cache_interface {
  public:
   Cache_interface() {}
   virtual ~Cache_interface() {}
 
   /** Insert value.*/
-  virtual bool insert(const Value &value) = 0;
+  virtual bool insert(const V &value) = 0;
   /** Search value by key. */
-  virtual Value search(const Key &key) = 0;
+  virtual V search(const K &key) = 0;
 };
 
 /** Linear array. */
-template <typename Key, typename Value>
-class Linear_array : public Cache_interface<Key, Value> {
+template <typename K, typename V>
+class Linear_array : public Cache_interface<K, V> {
  public:
   Linear_array(size_t size, PSI_memory_key psi_mem_key) : m_size(size) {
-    m_elements = ut::new_arr_withkey<Value>(
-        ut::make_psi_memory_key(psi_mem_key), ut::Count{m_size});
+    m_elements = ut::new_arr_withkey<V>(ut::make_psi_memory_key(psi_mem_key),
+                                        ut::Count{m_size});
   }
 
   virtual ~Linear_array() { ut::delete_arr(m_elements); }
@@ -59,7 +59,7 @@ class Linear_array : public Cache_interface<Key, Value> {
   virtual void do_after_operation(bool required, size_t pos) = 0;
 
   /** Insert value.*/
-  virtual bool insert(const Value &value) override {
+  virtual bool insert(const V &value) override {
     size_t pos = value.key() % m_size;
 
     bool pre_check = do_before_operation(pos);
@@ -72,10 +72,10 @@ class Linear_array : public Cache_interface<Key, Value> {
   }
 
   /** Search value by key. */
-  virtual Value search(const Key &key) override {
+  virtual V search(const K &key) override {
     size_t pos = key % m_size;
     bool pre_check = do_before_operation(pos);
-    Value value;
+    V value;
     if (!pre_check) {
       value = m_elements[pos];
     }
@@ -85,12 +85,27 @@ class Linear_array : public Cache_interface<Key, Value> {
 
  private:
   size_t m_size;
-  Value *m_elements;
+  V *m_elements;
 };
 
-/** Linear array which is protected by atomic operation. */
-template <typename Key, typename Value>
-class Atomic_linear_array : public Linear_array<Key, Value> {
+template <typename K, typename V>
+class Pure_linear_array : public Linear_array<K, V> {
+ public:
+  Pure_linear_array(size_t size, PSI_memory_key psi)
+      : Linear_array<K, V>(size, psi) {}
+
+  virtual ~Pure_linear_array() {}
+
+  virtual bool do_before_operation(size_t pos) override { return false; }
+
+  virtual void do_after_operation(bool required, size_t pos) override {
+    return;
+  }
+};
+
+  /** Linear array which is protected by atomic operation. */
+template <typename K, typename V>
+class Atomic_linear_array : public Linear_array<K, V> {
  private:
   /** Retry max times. */
   constexpr static size_t RETRY_MAX_TIMES = 10;
@@ -99,7 +114,7 @@ class Atomic_linear_array : public Linear_array<Key, Value> {
 
  public:
   Atomic_linear_array(size_t size, PSI_memory_key psi)
-      : Linear_array<Key, Value>(size, psi) {
+      : Linear_array<K, V>(size, psi) {
     for (size_t i = 0; i < ATOMIC_ARRAY_SIZE; i++) {
       m_used[i].store(false);
     }

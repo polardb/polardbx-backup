@@ -126,12 +126,12 @@ extern uint ibuf_debug;
 #include "ut0new.h"
 #endif /* !UNIV_HOTBACKUP */
 
+#include "lizard0cmmt0types.h"
 #include "lizard0dict.h"
 #include "lizard0data0types.h"
 #include "lizard0dict0gpp.h"
 #include "lizard0rem0lrec.h"
 #include "lizard0row0bamboo.h"
-#include "lizard0scn.h"
 #include "lizard0undo.h"
 
 static_assert(DATA_ROW_ID == 0, "DATA_ROW_ID != 0");
@@ -4407,11 +4407,11 @@ void dict_persist_to_dd_table_buffer() {
 
   mutex_exit(&dict_persist->mutex);
 
-  /** Try to write gcn. */
-  bool written_gcn = lizard::gcs_persist_gcn();
+  /** Try to write tid/scn/gcn. */
+  bool written_cmmt = lizard::gcs_persist_cmmt();
   persisted_lsn = log_get_lsn(*log_sys);
 
-  if (persisted || written_gcn) {
+  if (persisted || written_cmmt) {
     log_write_up_to(*log_sys, persisted_lsn, true);
   }
 }

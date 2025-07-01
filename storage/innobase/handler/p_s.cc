@@ -42,7 +42,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
 /** The following variables are used to limit the output of the
  * performance_schema.data_locks*/
 /** Maximum number of data locks that can be displayed for a single batch. */
-/** @deprecated */
 ulong pfs_data_locks_max_locks_per_batch = 1048576;
 
 /**
@@ -417,6 +416,13 @@ bool Innodb_data_lock_iterator::scan(PSI_server_data_lock_container *container,
     if (m_all_locks_iterator.iterate_over_next_batch([&](const lock_t &lock) {
           found +=
               report(parsed_paths, *container, lock, with_lock_data, false);
+          bool exceed_max_locks = found >= pfs_data_locks_max_locks_per_batch;
+          if (exceed_max_locks) {
+            ib::warn()
+                << "One cell holds too many locks which exceeds the configured "
+                   "pfs_data_locks_max_locks_per_batch.";
+          }
+          return exceed_max_locks;
         })) {
       return true;
     }
@@ -560,6 +566,13 @@ bool Innodb_data_lock_wait_iterator::scan(
   for (size_t found = 0; 0 == found;) {
     if (m_all_locks_iterator.iterate_over_next_batch([&](const lock_t &lock) {
           found += report(*container, lock, false);
+          bool exceed_max_locks = found >= pfs_data_locks_max_locks_per_batch;
+          if (exceed_max_locks) {
+            ib::warn()
+                << "One cell holds too many locks which exceeds the configured "
+                   "pfs_data_locks_max_locks_per_batch.";
+          }
+          return exceed_max_locks;
         })) {
       return true;
     }

@@ -58,5 +58,6 @@ struct log_system {
 #define lizard_info(ERR) (ib::info(ERR) << "[LIZARD] ")
 #define lizard_warn(ERR) (ib::warn(ERR) << "[LIZARD] ")
 #define lizard_error(ERR) (ib::error(ERR) << "[LIZARD] ")
+#define lizard_system(ERR) (ib::system(ERR) << "[LIZARD] ")
 
 #endif

@@ -610,12 +610,13 @@ dberr_t lock_clust_rec_read_check_and_lock(
  @return true if sees, or false if an earlier version of the record
  should be retrieved */
 bool lock_clust_rec_cons_read_sees(
-    const rec_t *rec,        /*!< in: user record which should be read or
-                             passed over by a read cursor */
-    dict_index_t *index,     /*!< in: clustered index */
-    const ulint *offsets,    /*!< in: rec_get_offsets(rec, index) */
-    btr_pcur_t *pcur,        /*!< in: current pcur that define position */
-    lizard::Vision *vision); /*!< in: consistent read view */
+    const rec_t *rec,       /*!< in: user record which should be read or
+                            passed over by a read cursor */
+    dict_index_t *index,    /*!< in: clustered index */
+    const ulint *offsets,   /*!< in: rec_get_offsets(rec, index) */
+    btr_pcur_t *pcur,       /*!< in: current pcur that define position */
+    lizard::Vision *vision, /*!< in: consistent read view */
+    trx_t *trx);            /*!< in: optional trx context. */
 /** Checks that a non-clustered index record is seen in a consistent read.
 
  NOTE that a non-clustered index page contains so little information on

@@ -803,17 +803,17 @@ static void trx_i_s_cache_clear(
 */
 template <typename Trx_list>
 static void fetch_data_into_cache_low(trx_i_s_cache_t *cache,
-                                      Trx_list *trx_list) {
+                                      Trx_list *trx_list, bool rw_trx_list) {
   /* We are going to iterate over many different shards of lock_sys so we need
   exclusive access */
   ut_ad(locksys::owns_exclusive_global_latch());
-  constexpr bool rw_trx_list =
-      std::is_same<Trx_list, decltype(trx_sys->rw_trx_list)>::value;
+  // constexpr bool rw_trx_list =
+  //    std::is_same<Trx_list, decltype(trx_sys->rw_trx_list)>::value;
 
-  static_assert(
-      rw_trx_list ||
-          std::is_same<Trx_list, decltype(trx_sys->mysql_trx_list)>::value,
-      "only rw_trx_list and mysql_trx_list are supported");
+  //static_assert(
+  //    rw_trx_list ||
+  //        std::is_same<Trx_list, decltype(trx_sys->mysql_trx_list)>::value,
+  //    "only rw_trx_list and mysql_trx_list are supported");
 
   /* Iterate over the transaction list and add each one
   to innodb_trx's cache. We also add all locks that are relevant
@@ -895,12 +895,16 @@ static void fetch_data_into_cache(trx_i_s_cache_t *cache) /*!< in/out: cache */
 
   trx_i_s_cache_clear(cache);
 
-  /* Capture the state of the read-write transactions. This includes
-  internal transactions too. They are not on mysql_trx_list */
-  fetch_data_into_cache_low(cache, &trx_sys->rw_trx_list);
+  lizard::gcs_iterate_rw_list([&cache](Trx_rw_list_t *list) -> bool {
+    /* Capture the state of the read-write transactions. This includes
+    internal transactions too. They are not on mysql_trx_list */
+    fetch_data_into_cache_low(cache, list, true);
+
+    return false;
+  });
 
   /* Capture the state of the read-only active transactions */
-  fetch_data_into_cache_low(cache, &trx_sys->mysql_trx_list);
+  fetch_data_into_cache_low(cache, &trx_sys->mysql_trx_list, false);
 
   cache->is_truncated = false;
 }

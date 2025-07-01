@@ -52,11 +52,6 @@ struct txn_rec_t;
 struct btr_pcur_t;
 
 namespace lizard {
-
-/*----------------------------------------------------------------*/
-/* Lizard cleanout structure and function. */
-/*----------------------------------------------------------------*/
-
 /*----------------------------------------------------------------*/
 /* Lizard cleanout structure and function. */
 /*----------------------------------------------------------------*/
@@ -677,7 +672,7 @@ class DDL_cleanout : public Cleanout {
 /** Cleanout runtime context for pcursor. */
 struct cleanout_ctx_t {
  public:
-  explicit cleanout_ctx_t(btr_pcur_t *pcur);
+  explicit cleanout_ctx_t(trx_t *trx, btr_pcur_t *pcur);
 
   explicit cleanout_ctx_t(btr_pcur_t *pcur, Cleanout *cleanout);
 
@@ -724,7 +719,10 @@ struct cleanout_ctx_t {
 
   btr_cur_t *btr_cur() { return m_bcur; }
 
+  trx_t *trx() { return m_trx; }
+
  public:
+  trx_t *m_trx;
   /** Btree position of record */
   btr_cur_t *m_bcur;
   /** Container which save tcursor or gcursor to cleanout later.*/

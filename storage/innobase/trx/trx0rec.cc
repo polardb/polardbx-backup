@@ -2587,7 +2587,7 @@ err_exit:
     const table_name_t &name, trx_undo_rec_t **undo_rec, bool flashback_area,
     Cache_hint hint, mtr_t *txn_mtr) {
   bool missing_history =
-      lizard::txn_rec_is_missing_history(txn_rec, flashback_area, txn_mtr);
+      lizard::txn_slot_is_missing_history(txn_rec, flashback_area, txn_mtr);
 
   if (!missing_history) {
     *undo_rec = trx_undo_get_undo_rec_low(roll_ptr, heap, is_temp, hint);
@@ -2717,7 +2717,7 @@ bool trx_undo_prev_version_build(
 
   /** Lizard begin */
   txn_rec_t txn_rec(rec, index, offsets, layout);
-  assert_undo_ptr_allocated(txn_rec.undo_ptr);
+  ut_ad(undo_addr_t::decode_is_allocated(txn_rec.undo_ptr));
   /** Lizard end */
 
   /* REDO rollback segments are used only for non-temporary objects.
@@ -2815,7 +2815,7 @@ bool trx_undo_prev_version_build(
       lizard::txn_rec_real_state(&undo_txn_rec, Cache_hint::KEEP_OLD, CCR_SCN);
 
       if (is_as_of) {
-        missing_extern = lizard::txn_rec_is_missing_history(
+        missing_extern = lizard::txn_slot_is_missing_history(
             &undo_txn_rec, flashback_area, nullptr);
       } else {
         rw_lock_s_lock(&purge_sys->latch, UT_LOCATION_HERE);

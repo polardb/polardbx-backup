@@ -68,7 +68,7 @@ bool lock_clust_or_panda_rec_cons_read_sees(const rec_t *rec,
                                             dict_index_t *index,
                                             const ulint *offsets,
                                             btr_pcur_t *pcur,
-                                            lizard::Vision *vision);
+                                            lizard::Vision *vision, trx_t *trx);
 
 }  // namespace lizard
 #endif

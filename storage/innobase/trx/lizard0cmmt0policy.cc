@@ -64,7 +64,7 @@ void Single_shard_policy::decide(THD *thd) {
 }
 
 void Single_shard_policy::copy_to_trx(trx_t *trx) const {
-  trx->txn_desc.copy_xa_when_commit(m_commit_gcn, XA_ADDR_NULL);
+  trx->txn_desc.xa_copy_when_commit(m_commit_gcn, XA_ADDR_NULL);
 }
 
 void Single_shard_policy::build_gcn_event(Gcn_event *event) const {
@@ -111,7 +111,7 @@ void XA_commit_policy::decide(THD *thd) {
 void XA_commit_policy::copy_to_trx(trx_t *trx) const {
   ut_ad(trx);
   ut_ad(!m_commit_gcn.is_null());
-  trx->txn_desc.copy_xa_when_commit(m_commit_gcn, XA_ADDR_NULL);
+  trx->txn_desc.xa_copy_when_commit(m_commit_gcn, XA_ADDR_NULL);
 }
 
 void XA_commit_policy::build_gcn_event(Gcn_event *event) const {
@@ -164,9 +164,9 @@ void AC_prepare_policy::copy_to_trx(trx_t *trx) const {
   ut_a(!m_proposal_gcn.is_null());
   ut_a(!m_branch.is_null());
 
-  ut_a(trx->txn_desc.pmmt.is_null());
+  ut_a(trx->txn_desc.xa_pmmt().is_null());
 
-  trx->txn_desc.copy_xa_when_prepare(m_proposal_gcn, m_branch);
+  trx->txn_desc.xa_copy_when_prepare(m_proposal_gcn, m_branch);
 }
 
 void AC_prepare_policy::build_gcn_event(Gcn_event *event) const {
@@ -267,7 +267,7 @@ void AC_commit_policy::decide(THD *thd) {
 void AC_commit_policy::copy_to_trx(trx_t *trx) const {
   ut_ad(trx);
 
-  trx->txn_desc.copy_xa_when_commit(m_commit_gcn, m_master_addr);
+  trx->txn_desc.xa_copy_when_commit(m_commit_gcn, m_master_addr);
 }
 
 void AC_commit_policy::build_gcn_event(Gcn_event *event) const {
@@ -312,7 +312,7 @@ void Binlog_ac_prepare_policy::decide(THD *thd) {
 }
 
 void Binlog_ac_prepare_policy::copy_to_trx(trx_t *trx) const {
-  trx->txn_desc.copy_xa_when_prepare(m_proposal_gcn, m_branch);
+  trx->txn_desc.xa_copy_when_prepare(m_proposal_gcn, m_branch);
 }
 
 void Binlog_ac_prepare_policy::build_gcn_event(Gcn_event *event) const {
@@ -353,7 +353,7 @@ void Binlog_commit_policy::decide(THD *thd) {
 
 void Binlog_commit_policy::copy_to_trx(trx_t *trx) const {
   ut_ad(trx);
-  trx->txn_desc.copy_xa_when_commit(m_commit_gcn, XA_ADDR_NULL);
+  trx->txn_desc.xa_copy_when_commit(m_commit_gcn, XA_ADDR_NULL);
 }
 
 void Binlog_commit_policy::build_gcn_event(Gcn_event *event) const {

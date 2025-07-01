@@ -128,13 +128,19 @@ trx_id_t lock_clust_or_panda_rec_some_has_impl(const rec_t *rec,
  @param[in]   index     panda index
  @param[in]   offsets   rec_get_offsets(rec, index)
  @param[in]   vision    consistent read view
+ @param[in]   trx       current transaction context
+
  @return true if sees, or false if an earlier version of the index record needed
  */
 static bool lock_panda_rec_cons_read_sees(const rec_t *rec,
                                           const dict_index_t *index,
                                           const ulint *offsets,
                                           btr_pcur_t *pcur,
-                                          const lizard::Vision *vision) {
+                                          const lizard::Vision *vision,
+                                          trx_t *trx) /*!< in: optional trx */
+{
+  const txn_layout_t layout = TL_BAMBOO;
+  bool sees = false;
   ut_ad(!index->table->is_temporary());
   ut_ad(dict_index_is_panda(index));
   ut_ad(page_rec_is_user_rec(rec));
@@ -145,11 +151,8 @@ static bool lock_panda_rec_cons_read_sees(const rec_t *rec,
     return (false);
   }
 
-  const txn_layout_t layout = TL_BAMBOO;
-  bool sees = false;
-
   txn_rec_t txn_rec(rec, index, offsets, layout);
-  cleanout_ctx_t cctx(pcur);
+  cleanout_ctx_t cctx(trx, pcur);
   /** Try to see optimistically. */
   if (txn_rec_try_see(&txn_rec, layout, vision, cctx(MTR_LOG_NONE))) {
     return true;
@@ -187,14 +190,18 @@ bool lock_clust_or_panda_rec_cons_read_sees(const rec_t *rec,
                                             dict_index_t *index,
                                             const ulint *offsets,
                                             btr_pcur_t *pcur,
-                                            lizard::Vision *vision) {
+                                            lizard::Vision *vision,
+                                            trx_t *trx) /*!< in: optional trx */
+{
   ut_ad(!index->table->is_temporary());
 
   if (index->is_clustered()) {
-    return lock_clust_rec_cons_read_sees(rec, index, offsets, pcur, vision);
+    return lock_clust_rec_cons_read_sees(rec, index, offsets, pcur, vision,
+                                         trx);
   } else {
     ut_ad(index->is_panda());
-    return lock_panda_rec_cons_read_sees(rec, index, offsets, pcur, vision);
+    return lock_panda_rec_cons_read_sees(rec, index, offsets, pcur, vision,
+                                         trx);
   }
 }
 }  // namespace lizard

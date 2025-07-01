@@ -130,7 +130,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0erase.h"
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
-#include "lizard0gcs0hist.h"
+#include "lizard0gcs0history.h"
 #include "lizard0gp.h"
 #include "lizard0txn.h"
 #include "lizard0txn0space.h"
@@ -1065,7 +1065,8 @@ dberr_t srv_undo_tablespaces_upgrade() {
   rsegs and undo tablespaces they are in from being deleted.
   These transactions must be either committed or rolled back by
   the mysql server.*/
-  if (trx_sys->n_prepared_trx > 0) {
+  //if (trx_sys->n_prepared_trx > 0) {
+  if (lizard::gcs_n_prepared_trx() > 0) {
     ib::warn(ER_IB_MSG_1094);
     return (DB_SUCCESS);
   }
@@ -2252,7 +2253,7 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
     }
 
     /** Persist if needed. */
-    if (lizard::gcs_persist_gcn()) {
+    if (lizard::gcs_persist_cmmt()) {
       ut_a(redo_writes_allowed);
       /* Flush logs to persist the changes. */
       log_buffer_flush_to_disk(*log_sys);
@@ -2461,7 +2462,6 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
     }
 
     trx_purge_sys_mem_create();
-
     lizard::trx_erase_sys_mem_create();
 
     /* The purge system needs to create the purge view and
@@ -2673,7 +2673,7 @@ void srv_dict_recover_on_restart() {
   that the data dictionary tables will be free of any locks.
   The data dictionary latch should guarantee that there is at
   most one data dictionary transaction active at a time. */
-  if (srv_force_recovery < SRV_FORCE_NO_TRX_UNDO && trx_sys_need_rollback()) {
+  if (srv_force_recovery < SRV_FORCE_NO_TRX_UNDO && lizard::gcs_need_rollback()) {
     trx_rollback_or_clean_recovered(false);
   }
 
@@ -2786,7 +2786,7 @@ void srv_start_threads(bool bootstrap) {
   }
 
   if (!srv_apply_log_only && !bootstrap &&
-      srv_force_recovery < SRV_FORCE_NO_TRX_UNDO && trx_sys_need_rollback()) {
+      srv_force_recovery < SRV_FORCE_NO_TRX_UNDO && lizard::gcs_need_rollback()) {
     /* Rollback all recovered transactions that are
     not in committed nor in XA PREPARE state. */
     srv_threads.m_trx_recovery_rollback = os_thread_create(

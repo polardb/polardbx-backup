@@ -24,30 +24,19 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file include/lizard0gcs0hist.h
+/** @file include/lizard0gcs0snapshot.h
  Transaction Commit Number Snapshot
 
  Created 2020-09-22 by Jianwei.zhao
  *******************************************************/
 
-#ifndef lizard0gcs0hist_h
-#define lizard0gcs0hist_h
+#ifndef lizard0gcs0snapshot_h
+#define lizard0gcs0snapshot_h
 
-#include "univ.i"
-
-#include "db0err.h"
-#include "os0event.h"
-#include "sync0rw.h"
-#include "trx0types.h"
-
-#include "lizard0scn0types.h"
+#include "lizard0gcs0snapshot0types.h"
 #include "lizard0mon.h"
 
 #include "sql/transaction/komodo0snapshot.h"
-
-#ifdef UNIV_PFS_THREAD
-extern mysql_pfs_key_t scn_history_thread_key;
-#endif
 
 #ifdef UNIV_PFS_RWLOCK
 extern mysql_pfs_key_t commit_snapshot_rw_lock_key;
@@ -56,32 +45,6 @@ extern mysql_pfs_key_t commit_snapshot_rw_lock_key;
 #ifdef UNIV_PFS_MEMORY
 extern PSI_memory_key commit_snapshot_mem_key;
 #endif
-
-namespace dd {
-class Object_table;
-}  // namespace dd
-
-/** SCN history table named "INNODB_FLASHBACK_SNAPSHOT" */
-#define SCN_HISTORY_TABLE_NAME "innodb_flashback_snapshot"
-#define SCN_HISTORY_TABLE_FULL_NAME "mysql/innodb_flashback_snapshot"
-
-/** Transformation state between scn and utc */
-enum class SCN_TRANSFORM_STATE { NOT_FOUND, SUCCESS };
-
-/** Transformation result between scn and utc */
-struct scn_transform_result_t {
-  scn_t scn;
-  ulint utc;
-  SCN_TRANSFORM_STATE state;
-  dberr_t err;
-
-  scn_transform_result_t() {
-    scn = 0;
-    utc = 0;
-    state = SCN_TRANSFORM_STATE::NOT_FOUND;
-    err = DB_SUCCESS;
-  }
-};
 
 namespace lizard {
 
@@ -96,72 +59,6 @@ extern ulint srv_commit_snapshot_capacity;
  * secondary index.
  */
 extern bool srv_commit_snapshot_search_enabled;
-
-extern os_event_t scn_history_event;
-
-/** SCN rolling forward interval */
-extern ulint srv_scn_history_interval;
-
-/** Max gap (seconds) allowed scn snapshot. */
-constexpr ulint SRV_SCN_HISTORY_INTERVAL_MAX = 10;
-
-/** SCN rolling forward task */
-extern bool srv_scn_history_task_enabled;
-
-/** The max time of scn history record keeped */
-extern ulint srv_scn_history_keep_days;
-
-/** Create INNODB_FLASHBACK_SNAPSHOT table */
-dd::Object_table *create_innodb_scn_hist_table();
-
-/** Start the background thread of scn rolling forward */
-extern void srv_scn_history_thread(void);
-
-/** Shutdown the background thread of scn rolling forward */
-extern void srv_scn_history_shutdown();
-
-/** Init the background thread attributes */
-extern void srv_scn_history_thread_init();
-
-/** Deinit the background thread attributes */
-extern void srv_scn_history_thread_deinit();
-
-/**
-  Try the best to transform UTC to SCN,
-  it will search the first record which is more than the utc.
-  Pls confirm the result state to judge whether the tranformation is success,
-  and also it can report the error to client user if required through
-  result.err.
-
-  @param[in]      utc       Measure by second.
-  @retval         result
-*/
-extern scn_transform_result_t try_scn_transform_by_utc(const ulint utc);
-
-
-
-/**------------------------------------------------------------------------*/
-/** Transaction Commit Number Snapshot */
-/**------------------------------------------------------------------------*/
-/**
- * Transaction Commit Number Snapshot:
- *
- * Snapshot system commit numbers include :
- *   0) utc
- *   1) up_limit_tid
- *   2) scn
- *   3) gcn
- *
- *  to fill Commit Snapshot Buffer and Persist
- *  into innodb_flashback_snapshot.
- */
-
-struct commit_snap_t {
-  trx_id_t up_limit_tid;
-  utc_t utc_sec;
-  scn_t scn;
-  gcn_t gcn;
-};
 
 template <typename Item>
 class CRing {
@@ -270,21 +167,17 @@ class CBuffer {
 
   Item *search(const Item *lhs, Type_selector<komodo::Snapshot_gcn_vision>) {
     Item *ptr = biggest_less_than(lhs);
-#ifdef UNIV_DEBUG
     if (ptr != nullptr) {
       generic_stats.commit_snapshot_gcn_search_hit.inc();
     }
-#endif
     return ptr;
   }
 
   Item *search(const Item *lhs, Type_selector<komodo::Snapshot_scn_vision>) {
     Item *ptr = biggest_less_equal_than(lhs);
-#ifdef UNIV_DEBUG
     if (ptr != nullptr) {
       generic_stats.commit_snapshot_scn_search_hit.inc();
     }
-#endif
     return ptr;
   }
 
@@ -331,10 +224,10 @@ class CSnapshot_buffer {
   Gcn_buffer m_gcn_buffer;
 };
 
-class CSnapshot_mgr {
+class CSnapshot {
  public:
-  CSnapshot_mgr(PSI_memory_key key, size_t part, size_t buff_size);
-  virtual ~CSnapshot_mgr();
+  CSnapshot(PSI_memory_key key, size_t part, size_t buff_size);
+  virtual ~CSnapshot();
 
   void push(const commit_snap_t &snap);
 
@@ -350,4 +243,4 @@ class CSnapshot_mgr {
 
 }  // namespace lizard
 
-#endif  // lizard0gcs0hist_h
+#endif

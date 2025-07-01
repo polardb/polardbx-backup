@@ -1,0 +1,60 @@
+CREATE TABLE t1 (id INT PRIMARY KEY) Engine=InnoDB;
+INSERT INTO t1 VALUES (0);
+BEGIN;
+SELECT * FROM t1 where id=0 FOR UPDATE;
+id
+0
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT * FROM t1 where id=0 FOR UPDATE;;
+SELECT COUNT(*) FROM performance_schema.data_lock_waits;
+COUNT(*)
+55
+SET GLOBAL innodb_pfs_data_locks_max_locks_per_batch = 3;
+SELECT COUNT(*) FROM performance_schema.data_lock_waits;
+COUNT(*)
+3
+SET GLOBAL innodb_pfs_data_locks_max_locks_per_batch = 1;
+SELECT COUNT(*) FROM performance_schema.data_lock_waits;
+COUNT(*)
+1
+SET GLOBAL innodb_pfs_data_locks_max_locks_per_batch = 0;
+Warnings:
+Warning	1292	Truncated incorrect innodb_pfs_data_locks_max_locks_per_batch value: '0'
+SELECT COUNT(*) FROM performance_schema.data_lock_waits;
+COUNT(*)
+1
+SET GLOBAL innodb_pfs_data_locks_max_locks_per_batch = 1024*1024*1024;
+SELECT COUNT(*) FROM performance_schema.data_lock_waits;
+COUNT(*)
+55
+COMMIT;
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+id
+0
+SET GLOBAL innodb_pfs_data_locks_max_locks_per_batch = default;
+DROP TABLE t1;

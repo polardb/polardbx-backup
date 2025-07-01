@@ -43,7 +43,46 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 namespace lizard {
 
-void alloc_commit_cleanout(trx_t *trx) {
+/** Search from cache and overwrite the txn rec
+ *
+ * @param[in/out]   txn rec
+ * @param[in/out]   txn lookup status
+ *
+ * @retval          cache hit or not */
+bool trx_ccache_find(const trx_t *trx, txn_rec_t *txn_rec,
+                     txn_status_t *txn_status) {
+  if (trx) {
+    return trx->ccache->find(txn_rec, txn_status);
+  }
+  return false;
+}
+/** Cache Commit Number if txn_rec was looked up.
+ *
+ * @param[in]	txn rec info that looked up
+ * @param[in]	txn status */
+void trx_ccache_insert(trx_t *trx, const txn_rec_t &txn_rec,
+                       const txn_status_t &status) {
+  if (trx) {
+    trx->ccache->insert(txn_rec, status);
+  }
+}
+/** Cache Commit Number after trx commit.
+ *
+ * @param[in]	Committed trx
+ * @param[in]	Allocated commit number  */
+void trx_ccache_insert(const trx_t *trx, bool serialised) {
+  if (trx) {
+    trx->ccache->insert(trx, serialised);
+  }
+}
+
+/** Load min active trx id which is cached within trx struct. */
+trx_id_t trx_load_min_active_tid(const trx_t *trx) {
+  return trx->min_active_tid.load();
+}
+
+/** Allocate cleanout from trx context. */
+void trx_cleanout_alloc(trx_t *trx) {
   ut_ad(trx->cleanout == nullptr);
 
   trx->cleanout = ut::new_withkey<Commit_cleanout>(
@@ -51,11 +90,19 @@ void alloc_commit_cleanout(trx_t *trx) {
   ut_ad(trx->cleanout != nullptr);
 }
 
-void release_commit_cleanout(trx_t *trx) {
+/** Free cleanout object. */
+void trx_cleanout_free(trx_t *trx) {
   if (trx->cleanout) {
     ut::delete_(trx->cleanout);
     trx->cleanout = nullptr;
   }
+}
+
+/** Get the number of tcn entries for thread local. */
+ulint thread_calc_ccache_entries() {
+  if (srv_tcn_cache_level == NONE_LEVEL) return 0;
+
+  return 128;
 }
 
 }  // namespace lizard

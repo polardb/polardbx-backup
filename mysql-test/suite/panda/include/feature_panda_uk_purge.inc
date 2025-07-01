@@ -105,7 +105,6 @@ DROP TABLE t1;
 --echo
 --echo # PART 2: Test purging with flashback area enabled
 --echo
---source suite/innodb_gcn/include/init_conn_base_seq.inc
 --connection default
 set opt_flashback_area = 1; 
 set global innodb_purge_stop_now=on;
@@ -118,6 +117,7 @@ CREATE TABLE t2 (
 ) ENGINE=InnoDB;
 select * from information_schema.innodb_table_status where table_name='t2';
 
+--source suite/innodb_gcn/include/init_conn_base_seq.inc
 
 --echo # Insert data with NULL and non-NULL values in the unique key
 xa start 'XID(1,1)';
@@ -160,10 +160,6 @@ select uk_col, id from t2 force index(uk_col) for share;
 call show_locks();
 commit;
 
---echo # Enable purging to clean up old versions but maintain flashback history
-SET GLOBAL innodb_purge_run_now = ON;
---source include/wait_innodb_all_purged.inc
-
 --echo # Create some new records with same UK values as deleted/updated records
 xa start 'XID(1,1)';
 INSERT INTO t2 VALUES (6, 20, 'Reused UK value from deleted id=2');
@@ -171,8 +167,12 @@ INSERT INTO t2 VALUES (7, NULL, 'Another NULL value');
 INSERT INTO t2 VALUES (8, 25, 'UK value from updated record');
 xa end 'XID(1,1)';
 xa prepare 'XID(1,1)';
-set innodb_commit_seq =@base_seq + 40;
+--eval set innodb_commit_seq = $global_base_seq + 40
 xa commit 'XID(1,1)';
+
+--echo # Enable purging to clean up old versions but maintain flashback history
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
 
 --echo # Current data after inserts
 begin;
@@ -183,6 +183,8 @@ begin;
 select uk_col, id from t2 force index(uk_col) for share;
 call show_locks();
 commit;
+
+--connection default
 
 --echo # Verify flashback query still works after purge
 --error ER_SNAPSHOT_TOO_OLD

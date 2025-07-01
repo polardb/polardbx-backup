@@ -112,8 +112,6 @@ void trx_erase_sys_close() {
 
   erase_sys->heap = nullptr;
 
-  call_destructor(&erase_sys->erased_gcn);
-
   mutex_free(&erase_sys->pq_mutex);
 
   if (erase_sys->erase_heap != nullptr) {
@@ -126,10 +124,6 @@ void trx_erase_sys_close() {
   erase_sys = nullptr;
 }
 
-static void trx_erase_set_erased_scn(scn_t txn_scn) {
-  erase_sys->erased_scn.store(txn_scn);
-}
-
 #ifdef UNIV_DEBUG
 static trx_rseg_t *trx_erase_find_oldest_log(fil_addr_t &log_addr,
                                              commit_mark_t &cmmt);
@@ -140,11 +134,11 @@ static trx_rseg_t *trx_erase_find_oldest_log(fil_addr_t &log_addr,
 
   @retval              a valid scn if found, or purge_sys->purged_scn.
 */
-static scn_t trx_erase_reload_erased_scn() {
+scn_t trx_erase_boot_erased_scn() {
   /** If undo log scan is forbidden, erase_sys->erased_scn can't get a valid
   value */
   if (srv_force_recovery >= SRV_FORCE_NO_UNDO_LOG_SCAN) {
-    return ERASED_SCN_INVALID;
+    return SCN_NULL;
   }
 
   scn_t min_erase_scn = SCN_NULL;
@@ -185,11 +179,7 @@ void trx_erase_sys_initialize(uint32_t n_erase_threads,
   ut_a(purge_sys->query != nullptr);
   erase_sys->query = purge_sys->query;
 
-  trx_erase_set_erased_scn(lizard::trx_erase_reload_erased_scn());
-
-  new (&erase_sys->erased_gcn) lizard::Erased_gcn;
-
-  erase_sys->erased_gcn.init();
+  gcs_clean_init_erase();
 
   erase_sys->clone_oldest_vision(purge_sys->truncating_list_scn.get_min());
 
@@ -239,7 +229,7 @@ static inline void trx_erase_remove_log_hdr_sp(trx_rsegf_t *rseg_hdr,
 @param[in,out]  mtr             Mini-transaction
 @return undo log record, the page latched, NULL if none */
 static trx_undo_rec_t *trx_erase_undo_get_first_rec(
-    trx_id_t *modifier_trx_id, bool *del_marks, slot_addr_t *slot_addr,
+    trx_id_t *modifier_trx_id, bool *del_marks, slot_ptr_t *slot_ptr,
     bool *is_2pp_log, space_id_t space, const page_size_t &page_size,
     page_no_t hdr_page_no, ulint hdr_offset, mtr_t *mtr) {
   page_t *undo_page;
@@ -259,7 +249,7 @@ static trx_undo_rec_t *trx_erase_undo_get_first_rec(
 
   *is_2pp_log = trx_undo_log_is_2pp(undo_header, mtr);
 
-  *slot_addr = trx_undo_hdr_read_slot(undo_header, mtr);
+  *slot_ptr = trx_undo_hdr_read_slot(undo_header, mtr).encode();
 
   rec = trx_undo_page_get_first_rec(undo_page, hdr_page_no, hdr_offset);
 
@@ -282,8 +272,7 @@ static void trx_erase_read_undo_rec(const page_size_t &page_size) {
   mtr_t mtr;
   trx_undo_rec_t *undo_rec = nullptr;
   bool del_marks = false;
-  slot_addr_t txn_addr;
-  txn_cursor_t txn_cursor;
+  slot_ptr_t slot_ptr;
   bool is_2pp_log;
 
   ut_a(erase_sys->hdr_offset != 0);
@@ -298,13 +287,12 @@ static void trx_erase_read_undo_rec(const page_size_t &page_size) {
    * taken. Because this update undo must have been purged, that is, it will no
    * longer be used by other threads to take multiple pages at the same time. */
   undo_rec = trx_erase_undo_get_first_rec(
-      &modifier_trx_id, &del_marks, &txn_addr, &is_2pp_log,
+      &modifier_trx_id, &del_marks, &slot_ptr, &is_2pp_log,
       erase_sys->rseg->space_id, page_size, erase_sys->hdr_page_no,
       erase_sys->hdr_offset, &mtr);
 
   /** Store txn cursor. */
-  txn_cursor.trx_id = modifier_trx_id;
-  txn_cursor.txn_addr = txn_addr;
+  txn_cursor_t txn_cursor(modifier_trx_id, slot_ptr);
 
   ut_ad(erase_sys->rseg->last_erase_del_marks == del_marks);
 
@@ -375,7 +363,7 @@ commit_mark_t trx_erase_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
       flst_get_last(rseg_hdr + TRX_RSEG_SEMI_PURGE_LIST, &mtr));
 
   if (addr.page == FIL_NULL) {
-    rseg->unlatch();
+    rseg->unlatch(false);
     mtr_commit(&mtr);
     return cmmt;
   }
@@ -389,7 +377,7 @@ commit_mark_t trx_erase_get_last_log(trx_rseg_t *rseg, fil_addr_t &addr,
 
   cmmt = lizard::trx_undo_hdr_read_cmmt(log_hdr, &mtr);
 
-  rseg->unlatch();
+  rseg->unlatch(false);
   mtr_commit(&mtr);
   return cmmt;
 }
@@ -1016,8 +1004,7 @@ ulint trx_erase(ulint n_purge_threads, /*!< in: number of purge tasks
   /* The number of tasks submitted should be completed. */
   ut_a(erase_sys->n_submitted == erase_sys->n_completed);
 
-  ut_ad(erase_sys->erased_scn.load() <=
-        purge_sys->truncating_list_scn.get_min());
+  ut_ad(gcs_clean_erased_scn() <= purge_sys->truncating_list_scn.get_min());
   erase_sys->clone_oldest_vision(purge_sys->truncating_list_scn.get_min());
 
   trx_erase_start_sp();
@@ -1090,24 +1077,9 @@ ulint trx_erase(ulint n_purge_threads, /*!< in: number of purge tasks
   return (n_pages_handled);
 }
 
-/**
-  precheck if txn of the row is erased, without really reading txn
-
-  @param[in]    txn_rec     the current row to be checked
-
-  @retval       bool        true if the corresponding txn has been purged
-*/
-bool txn_rec_is_erased_by_precheck(const txn_rec_t *txn_rec) {
-  if (txn_rec->is_committed()) {
-    return (txn_rec->scn <= erase_sys->erased_scn);
-  }
-  return false;
-}
-
 void trx_erase_t::push_erased(const commit_order_t &ommt) {
   ut_a(!ommt.is_null());
-  erased_scn.store(ommt.scn);
-  erased_gcn.flush(ommt.gcn);
+  gcs_clean_advance_erase(ommt);
 }
 
 void trx_erase_t::clone_oldest_vision(scn_t scn) {
@@ -1138,9 +1110,8 @@ void trx_rseg_init_erase_heap(trx_rseg_t *rseg, trx_rsegf_t *rseg_hdr,
 
   /** Lizard: Retrieve the lowest SCN from semi-purge list. */
   commit_mark_t cmmt = lizard::trx_undo_hdr_read_cmmt(undo_log_hdr, mtr);
-  assert_commit_mark_allocated(cmmt);
+  ut_ad(cmmt.is_alloced());
   rseg->last_erase_ommt = cmmt;
-
   rseg->last_erase_del_marks =
       mtr_read_ulint(undo_log_hdr + TRX_UNDO_DEL_MARKS, MLOG_2BYTES, mtr);
 
@@ -1218,13 +1189,13 @@ bool erased_scn_validation() {
 
   ut_a(mutex_own(&erase_sys->pq_mutex));
 
-  ut_a(erase_sys->erased_scn.load() != ERASED_SCN_INVALID);
+  ut_a(gcs_clean_erased_scn() != SCN_NULL);
 
   if (!erase_sys->erase_heap->empty()) {
     top_scn = erase_sys->erase_heap->top().get_scn();
-    ret = (erase_sys->erased_scn.load() <= top_scn);
+    ret = (gcs_clean_erased_scn() <= top_scn);
   } else {
-    ret = (erase_sys->erased_scn.load() <= purge_sys->purged_scn.load());
+    ret = (gcs_clean_erased_scn() <= gcs_clean_purged_scn());
   }
   ut_ad(ret);
 

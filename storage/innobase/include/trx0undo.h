@@ -519,6 +519,11 @@ struct trx_undo_t {
 
   /** Master branch info */
   xa_addr_t maddr;
+
+  /** Confirm the consistent of scn, undo type, undo state. */
+  bool is_cmmt_validate() const;
+/** Confirm the consistent of proposal mark. */
+  bool is_pmmt_validate() const;
 };
 
 UT_LIST_NODE_GETTER_DEFINITION(trx_undo_t, undo_list)

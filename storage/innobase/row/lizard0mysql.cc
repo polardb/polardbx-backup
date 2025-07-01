@@ -32,7 +32,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ha_innodb.h"
 
 #include "lizard0mysql.h"
-#include "lizard0gcs0hist.h"
+#include "lizard0gcs0history.h"
 #include "lizard0gcs.h"
 #include "sql/sql_class.h"
 
@@ -190,5 +190,27 @@ dberr_t row_prebuilt_unbind_flashback_query(row_prebuilt_t *prebuilt) {
                   err = DB_SNAPSHOT_TOO_OLD;);
   return err;
 }
+
+void AsofVisonWrapper::trx_store_snapshot_vision(row_prebuilt_t *prebuilt) {
+  if (!prebuilt || !prebuilt->m_asof_query.is_asof_query()) return;
+
+  ut_ad(prebuilt->trx);
+
+  ut_ad(prebuilt->trx->vision.is_active());
+
+  if (!prebuilt->trx->vision.is_active()) return;
+
+  m_vision = &prebuilt->trx->vision;
+
+  m_vision->store_snapshot_vision(prebuilt->m_asof_query.snapshot_vision());
+}
+
+void AsofVisonWrapper::release_snapshot_vision() {
+  if (m_vision) {
+    m_vision->release_snapshot_vision();
+    m_vision = nullptr;
+  }
+}
+
 
 }  // namespace lizard

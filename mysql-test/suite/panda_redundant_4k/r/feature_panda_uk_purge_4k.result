@@ -179,7 +179,6 @@ DROP TABLE t1;
 
 # PART 2: Test purging with flashback area enabled
 
-SET @base_seq = (SELECT CAST(variable_value AS UNSIGNED) FROM performance_schema.global_status WHERE variable_name = 'Lizard_current_gcn');
 set opt_flashback_area = 1;
 set global innodb_purge_stop_now=on;
 CREATE TABLE t2 (
@@ -191,6 +190,7 @@ UNIQUE KEY (uk_col)
 select * from information_schema.innodb_table_status where table_name='t2';
 SCHEMA_NAME	TABLE_NAME	PARTITION_NAME	options
 test	t2	NULL	avg_row_length=0;encrypt_type=N;flashback_area=1;key_block_size=0;keys_disabled=0;pack_record=1;stats_auto_recalc=0;stats_sample_pages=0;
+SET @base_seq = (SELECT CAST(variable_value AS UNSIGNED) FROM performance_schema.global_status WHERE variable_name = 'Lizard_current_gcn');
 # Insert data with NULL and non-NULL values in the unique key
 xa start 'XID(1,1)';
 INSERT INTO t2 VALUES (1, 10, 'Data 1');
@@ -201,8 +201,6 @@ INSERT INTO t2 VALUES (5, 30, 'Data 3');
 xa end 'XID(1,1)';
 xa prepare 'XID(1,1)';
 set innodb_commit_seq =@base_seq + 10;
-Warnings:
-Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
 xa commit 'XID(1,1)';
 # Create versions for purging by updating records
 xa start 'XID(1,1)';
@@ -212,8 +210,6 @@ UPDATE t2 SET uk_col = 25 WHERE id = 2;
 xa end 'XID(1,1)';
 xa prepare 'XID(1,1)';
 set innodb_commit_seq =@base_seq + 20;
-Warnings:
-Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
 xa commit 'XID(1,1)';
 # Delete some records to create delete-marked records
 xa start 'XID(1,1)';
@@ -221,8 +217,6 @@ DELETE FROM t2 WHERE id IN (2, 4);
 xa end 'XID(1,1)';
 xa prepare 'XID(1,1)';
 set innodb_commit_seq =@base_seq + 30;
-Warnings:
-Warning	1292	Truncated incorrect innodb_commit_seq value: '0'
 xa commit 'XID(1,1)';
 # Current data after updates and deletes
 begin;
@@ -264,8 +258,6 @@ con1	t2	uk_col	RECORD	S	GRANTED	NULL, 3
 con1	t2	uk_col	RECORD	S	GRANTED	NULL, 4
 con1	t2	uk_col	RECORD	S	GRANTED	supremum pseudo-record
 commit;
-# Enable purging to clean up old versions but maintain flashback history
-SET GLOBAL innodb_purge_run_now = ON;
 # Create some new records with same UK values as deleted/updated records
 xa start 'XID(1,1)';
 INSERT INTO t2 VALUES (6, 20, 'Reused UK value from deleted id=2');
@@ -273,8 +265,10 @@ INSERT INTO t2 VALUES (7, NULL, 'Another NULL value');
 INSERT INTO t2 VALUES (8, 25, 'UK value from updated record');
 xa end 'XID(1,1)';
 xa prepare 'XID(1,1)';
-set innodb_commit_seq =@base_seq + 40;
+set innodb_commit_seq = 1024 + 40;
 xa commit 'XID(1,1)';
+# Enable purging to clean up old versions but maintain flashback history
+SET GLOBAL innodb_purge_run_now = ON;
 # Current data after inserts
 begin;
 SELECT * FROM t2 ORDER BY id for share;
@@ -330,23 +324,24 @@ ERROR HY000: Snapshot too old
 set query_via_flashback_area = 1;
 select * from t2 as of gcn @base_seq + 1;
 id	uk_col	data
-3	NULL	NULL data 1
-11	10	Data 1
-15	30	Data 3
 select uk_col, id from t2 as of gcn @base_seq + 11 force index(uk_col);
 ERROR HY000: Snapshot too old
 set query_via_flashback_area = 1;
 select * from t2 as of gcn @base_seq + 11;
 id	uk_col	data
+1	10	Data 1
+2	20	Data 2
 3	NULL	NULL data 1
-11	10	Data 1
-15	30	Data 3
+4	NULL	NULL data 2
+5	30	Data 3
 select uk_col, id from t2 as of gcn @base_seq + 21 force index(uk_col);
 ERROR HY000: Snapshot too old
 set query_via_flashback_area = 1;
 select * from t2 as of gcn @base_seq + 21;
 id	uk_col	data
+2	25	Data 2
 3	NULL	NULL data 1
+4	NULL	NULL data 2
 11	10	Data 1
 15	30	Data 3
 select uk_col, id from t2 as of gcn @base_seq + 31 force index(uk_col);

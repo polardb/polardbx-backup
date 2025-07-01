@@ -23,22 +23,21 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file include/lizard0read0types.h
+/** @file include/lizard0gcs0read0types.h
   Lizard Vision
 
  Created 3/30/2020 zanye.zjy
  *******************************************************/
 
-#ifndef lizard0read0types_h
-#define lizard0read0types_h
+#ifndef lizard0gcs0read0types_h
+#define lizard0gcs0read0types_h
 
 #include <algorithm>
 
 #include "ut0lst.h"
 #include "ut0mutex.h"
 
-#include "lizard0scn.h"
-#include "lizard0scn0types.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0txn0rec0types.h"
 #include "lizard0undo0types.h"
 
@@ -233,24 +232,7 @@ class Vision {
 
   UT_LIST_NODE_T(Vision) list;
 
-  friend class VisionContainer;
-};
-
-/**
-  A helper class: backup trx->vision.m_snapshot_scn and restores it.
-*/
-class AsofVisonWrapper {
- public:
-  AsofVisonWrapper() : m_vision(nullptr) {}
-
-  ~AsofVisonWrapper() { release_snapshot_vision(); }
-
-  void trx_store_snapshot_vision(row_prebuilt_t *prebuilt);
-
-  void release_snapshot_vision();
-
- private:
-  Vision *m_vision;
+  friend class CVision;
 };
 
 }  // namespace lizard

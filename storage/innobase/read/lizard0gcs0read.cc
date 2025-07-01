@@ -24,7 +24,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 *****************************************************************************/
 
-/** @file read/lizard0read.cc
+/** @file read/lizard0gcs0read.cc
   Lizard vision
 
  Created 3/30/2020 zanye.zjy
@@ -33,11 +33,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "univ.i"
 #include "trx0sys.h"
 #include "clone0clone.h"
+#include "lizard0gcs0scn.h"
 #include "row0mysql.h"
 
-#include "lizard0read0read.h"
-#include "lizard0read0types.h"
-#include "lizard0scn.h"
+#include "lizard0cmmt0types.h"
+#include "lizard0gcs0read.h"
+#include "lizard0gcs0read0types.h"
 #include "lizard0gcs.h"
 #include "lizard0undo.h"
 
@@ -57,9 +58,6 @@ namespace lizard {
 
 /** Only verify commit snapshot correct. */
 bool srv_vision_use_commit_snapshot_debug = false;
-
-/** Global visions */
-VisionContainer *vision_container;
 
 Vision::Vision()
     : m_snapshot_scn(SCN_NULL),
@@ -90,12 +88,12 @@ void Vision::reset() {
   m_xa_vision.reset();
 }
 
-VisionContainer::VisionList::VisionList() {
+CVision::VisionList::VisionList() {
   mutex_create(LATCH_ID_LIZARD_VISION_LIST, &m_mutex);
   UT_LIST_INIT(m_vision_list);
 }
 
-VisionContainer::VisionList::~VisionList() {
+CVision::VisionList::~VisionList() {
   mutex_free(&m_mutex);
   ut_ad(UT_LIST_GET_LEN(m_vision_list) == 0);
 }
@@ -105,7 +103,7 @@ VisionContainer::VisionList::~VisionList() {
 
   @param[in]  the element will be added
 */
-void VisionContainer::VisionList::add_element(Vision *vision) {
+void CVision::VisionList::add_element(Vision *vision) {
   ut_ad(!m_mutex.is_owned());
   ut_ad(!vision->m_active);
 
@@ -121,7 +119,7 @@ void VisionContainer::VisionList::add_element(Vision *vision) {
 
   @param[in]  the element will be released
 */
-void VisionContainer::VisionList::remove_element(Vision *vision) {
+void CVision::VisionList::remove_element(Vision *vision) {
   ut_ad(!m_mutex.is_owned());
   ut_ad(vision->m_list_idx != VISION_LIST_IDX_NULL);
   ut_ad(vision->m_active);
@@ -138,7 +136,7 @@ void VisionContainer::VisionList::remove_element(Vision *vision) {
   @retval     the first element of the list,
               SCN_NULL if the list is empty
 */
-scn_t VisionContainer::VisionList::first_element_scn() {
+scn_t CVision::VisionList::first_element_scn() {
   Vision *element = nullptr;
   scn_t scn;
 
@@ -150,19 +148,21 @@ scn_t VisionContainer::VisionList::first_element_scn() {
   return scn;
 }
 
-VisionContainer::VisionContainer(ulint _n_lists)
+CVision::CVision(ulint _n_lists)
     : m_n_lists(_n_lists),
       m_counter(0),
       m_size(0),
       m_lists(_n_lists),
-      m_inited(false) {}
+      m_inited(false) {
+  m_inited = true;
+}
 
 /**
   Add a element.
 
   @param[in]		the transaction to assign vision
 */
-void VisionContainer::vision_open(trx_t *trx) {
+void CVision::vision_open(trx_t *trx) {
   ut_ad(trx->id != TRX_ID_MAX);
 
   auto vision = &trx->vision;
@@ -192,7 +192,7 @@ void VisionContainer::vision_open(trx_t *trx) {
 
   @param[in]		the element will be released
 */
-void VisionContainer::vision_release(Vision *vision) {
+void CVision::vision_release(Vision *vision) {
   ut_ad(vision != nullptr);
   ut_ad(vision->m_list_idx < m_n_lists);
 
@@ -209,11 +209,17 @@ void VisionContainer::vision_release(Vision *vision) {
 
   @param[out]		the earliest entry undestructed element
 */
-void VisionContainer::clone_oldest_vision(Vision *vision) {
+void CVision::clone_oldest_vision(
+    Vision *vision IF_DEBUG(, bool enable_traverse)) {
   ut_ad(vision && vision->m_list_idx == VISION_LIST_IDX_NULL);
   ut_ad(vision->m_active == false);
 
+#ifdef UNIV_DEBUG
+  scn_t oldest_scn =
+      enable_traverse ? gcs_traverse_min_safe_scn() : gcs_load_min_safe_scn();
+#else
   scn_t oldest_scn = gcs_load_min_safe_scn();
+#endif
 
   for (ulint i = 0; i < m_n_lists; i++) {
     scn_t first_scn = m_lists[i].first_element_scn();
@@ -240,7 +246,7 @@ void VisionContainer::clone_oldest_vision(Vision *vision) {
 
   @retval       total size of all active vision
 */
-ulint VisionContainer::size() const {
+ulint CVision::size() const {
   /**
     We don't want to hold all mutexs to acquire the accurate values,
     becase there all three locathions calling the function:
@@ -265,9 +271,9 @@ bool Vision::modifications_visible_mvcc(txn_rec_t *txn_rec,
     if (check_consistent) {
       /** If modification from myself, then they should be seen,
       unless it's a temp table */
-      lizard_ut_ad(txn_sys_t::instance()->is_temporary(txn_rec->scn,
-                                                       txn_rec->undo_ptr) ||
-                   txn_rec->is_active());
+      ut_ad(txn_sys_t::instance()->is_temporary(txn_rec->scn,
+                                                txn_rec->undo_ptr) ||
+            txn_rec->is_active());
     }
     return true;
   } else if (txn_rec->scn == SCN_NULL) {
@@ -343,91 +349,8 @@ void Vision::xa_refresh(trx_t *trx) {
   }
 }
 
-/**
-  Assign vision for an active trancaction.
-
-  @param[in]		the transaction to assign vision
-*/
-void trx_vision_open(trx_t *trx) {
-  ut_ad(vision_container->inited());
-  ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
-  vision_container->vision_open(trx);
-}
-
-/**
-  Release the corresponding element.
-
-  @param[in]		the element will be released
-*/
-void trx_vision_release(Vision *vision) {
-  ut_ad(vision_container->inited());
-
-  vision_container->vision_release(vision);
-}
-
-/**
-  Get the earliest undestructed element.
-
-  @param[out]		the earliest entry undestructed element
-*/
-void trx_clone_oldest_vision(Vision *vision) {
-  ut_ad(vision_container->inited());
-  ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
-
-  vision_container->clone_oldest_vision(vision);
-}
-
-/**
-  Get total size of all active vision
-
-  @retval       total size of all active vision
-*/
-ulint trx_vision_container_size() {
-  ut_ad(vision_container->inited());
-  ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
-
-  return vision_container->size();
-}
-
-/** New and init the vision_container */
-void trx_vision_container_init() {
-  ut_ad(vision_container == nullptr);
-  void *ptr = (void *)(ut::zalloc(sizeof(VisionContainer)));
-  vision_container = new (ptr) VisionContainer(VISION_CONTAINER_N_LISTS);
-  vision_container->init();
-}
-
-/** Destroy the vision_container */
-void trx_vision_container_destroy() {
-  ut_ad(vision_container != nullptr);
-  vision_container->~VisionContainer();
-  ut::free(vision_container);
-  vision_container = nullptr;
-}
-
-void AsofVisonWrapper::trx_store_snapshot_vision(row_prebuilt_t *prebuilt) {
-  if (!prebuilt || !prebuilt->m_asof_query.is_asof_query()) return;
-
-  ut_ad(prebuilt->trx);
-
-  ut_ad(prebuilt->trx->vision.is_active());
-
-  if (!prebuilt->trx->vision.is_active()) return;
-
-  m_vision = &prebuilt->trx->vision;
-
-  m_vision->store_snapshot_vision(prebuilt->m_asof_query.snapshot_vision());
-}
-
-void AsofVisonWrapper::release_snapshot_vision() {
-  if (m_vision) {
-    m_vision->release_snapshot_vision();
-    m_vision = nullptr;
-  }
-}
-
 }  // namespace lizard
- 
+
 namespace komodo {
 /**
   Judge visible by txn relation info.

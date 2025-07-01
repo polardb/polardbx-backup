@@ -45,6 +45,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
  Created 10/8/1995 Heikki Tuuri
  *******************************************************/
 
+#include "lizard0gcs0scn.h"
 #ifndef UNIV_HOTBACKUP
 #include <mysqld.h>
 #include <sys/types.h>
@@ -1502,7 +1503,7 @@ bool srv_printf_innodb_monitor(FILE *file, bool nowait, ulint *trx_start_pos,
 
   /* This is a dirty read, without holding trx_sys->mutex. */
   fprintf(file, ULINTPF " read views open inside InnoDB\n",
-          lizard::trx_vision_container_size());
+          lizard::gcs_vision_container_size());
 
   n_reserved = fil_space_get_n_reserved_extents(0);
   if (n_reserved > 0) {
@@ -1743,6 +1744,7 @@ void srv_export_innodb_status(void) {
   export_vars.commit_gcn = lizard::gcs_load_gcn();
 
 #ifdef UNIV_DEBUG
+  bool enable_traverse = lizard::dbug_gcs_enable_traverse_scn_list;
   rw_lock_s_lock(&purge_sys->latch, UT_LOCATION_HERE);
 
   scn_t done_trx_scn = purge_sys->done.ommt.scn;
@@ -1751,13 +1753,14 @@ void srv_export_innodb_status(void) {
   transaction number. We are allowed to purge transactions with number
   below the low limit. */
   lizard::Vision oldest_vision;
-  lizard::trx_clone_oldest_vision(&oldest_vision);
+  lizard::gcs_clone_oldest_vision(&oldest_vision, enable_traverse);
   scn_t low_limit_scn = oldest_vision.snapshot_scn();
 
   rw_lock_s_unlock(&purge_sys->latch);
 
   /* Maximum transaction number added to history list for purge. */
-  scn_t max_trx_scn = lizard::gcs->min_safe_scn.load();
+  scn_t max_trx_scn = enable_traverse ? lizard::gcs_traverse_min_safe_scn()
+                                      : lizard::gcs_load_min_safe_scn();
 
   if (done_trx_scn == 0 || max_trx_scn < done_trx_scn) {
     export_vars.innodb_purge_trx_scn_age = 0;

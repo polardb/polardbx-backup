@@ -33,9 +33,10 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef lizard0purge_h
 #define lizard0purge_h
 
+#include "lizard0cmmt0types.h"
 #include "lizard0gcs.h"
+#include "lizard0gcs0scn.h"
 #include "lizard0purge0types.h"
-#include "lizard0scn.h"
 #include "page0size.h"
 
 /**	Two Phase Purge (2PP)
@@ -50,9 +51,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
  */
 struct trx_purge_t;
 struct mtr_t;
-
-/** purged_scn is not valid */
-constexpr scn_t PURGED_SCN_INVALID = SCN_NULL;
 
 namespace lizard {
 
@@ -122,10 +120,7 @@ struct min_safe_scn {
 
   scn_t get_min() const { return m_scn; }
 
-  void push(scn_t scn) {
-    ut_ad(scn >= m_scn);
-    m_scn = scn;
-  }
+  void push(scn_t scn) { m_scn = std::max(m_scn, scn); }
 
  private:
   scn_t m_scn;
@@ -146,23 +141,7 @@ void trx_purge_add_rsegs(commit_mark_t &scn, TxnUndoRsegs *elem);
   @retval              a valid scn if found, or PURGED_SCN_INVALID if in
                        "srv_force_recovery >= SRV_FORCE_NO_UNDO_LOG_SCAN"
 */
-scn_t trx_purge_reload_purged_scn();
-
-/**
-  Set purged_scn in purge sys
-
-  @param[in]    txn_scn     purged scn
-*/
-void trx_purge_set_purged_scn(scn_t txn_scn);
-
-/**
-  precheck if txn of the row is purged, without really reading txn
-
-  @param[in]    txn_rec     the current row to be checked
-
-  @retval       bool        true if the corresponding txn has been purged
-*/
-bool txn_rec_is_purged_by_precheck(const txn_rec_t *txn_rec);
+scn_t trx_purge_boot_purged_scn();
 
 void trx_purge_add_sp_list(trx_rseg_t *rseg, trx_rsegf_t *rseg_hdr,
                            trx_ulogf_t *log_hdr, ulint type, mtr_t *mtr);
@@ -193,12 +172,14 @@ extern void trx_purge_start_history();
 bool row_purge_optimistic_reposition_pcur(ulint mode, purge_node_t *node,
                                           btr_cur_t *sec_cursor, mtr_t *mtr);
 
+#ifdef UNIV_DEBUG
 /**
   Validate all transactions whose SCN > purged_scn is always unpurged.
 
   @return         true      sucessful validation
 */
 extern bool purged_scn_validation();
+#endif
 }  // namespace lizard
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG

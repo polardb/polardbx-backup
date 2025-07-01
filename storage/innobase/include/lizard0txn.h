@@ -37,11 +37,10 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "log0types.h"
 
 #include "lizard0purge0types.h"
+#include "lizard0txn0mem.h"
+#include "lizard0txn0rec.h"
 #include "lizard0undo0types.h"
 #include "lizard0ut.h"
-#include "lizard0txn0rec.h"
-
-struct trx_undo_ptr_t;
 
 /**
   The transaction description:
@@ -58,26 +57,47 @@ struct txn_desc_t {
 
   /** undo log header address */
   undo_ptr_t undo_ptr;
-  /** scn number */
+  /** assign through gcs->new_commit() */
   commit_mark_t cmmt;
-  /** proposal commit number. */
+  /** assign through gcs->new_proposal() */
   proposal_mark_t pmmt;
+  /** branch and maddr didn't have chance to be changed by gcs->new_xxxx(),
+   * so reuse m_xa_branch, m_xa_maddr. */
+
+  /**---------------------------------------------------------------------*/
+  /** Those attributes come from external, must be accessed by xa_xxx()
+   * function.
+   */
+ private:
+  /** Global commit number. */
+  gcn_tuple_t m_xa_gcn;
+  /** proposal commit number. */
+  proposal_mark_t m_xa_pmmt;
   /** branch info */
-  xa_branch_t branch;
+  xa_branch_t m_xa_branch;
   /** Master txn address for async commit. */
-  xa_addr_t maddr;
+  xa_addr_t m_xa_maddr;
 
  public:
-  txn_desc_t() : undo_ptr(UNDO_PTR_NULL), cmmt(), pmmt(), branch(), maddr() {}
+  txn_desc_t()
+      : undo_ptr(UNDO_PTR_NULL),
+        cmmt(),
+        pmmt(),
+        m_xa_gcn(),
+        m_xa_pmmt(),
+        m_xa_branch(),
+        m_xa_maddr() {}
 
   void reset() {
     undo_ptr = UNDO_PTR_NULL;
     cmmt.reset();
     pmmt.reset();
-    branch.reset();
-    maddr.reset();
-  }
 
+    m_xa_gcn.reset();
+    m_xa_pmmt.reset();
+    m_xa_branch.reset();
+    m_xa_maddr.reset();
+  }
 
   /** assemble cmmt and undo ptr */
   void assemble(const commit_mark_t &mark, const slot_addr_t &slot_addr,
@@ -86,82 +106,40 @@ struct txn_desc_t {
   /** assemble undo ptr */
   void assemble_undo_ptr(const slot_addr_t &slot_addr);
 
-  void resurrect_xa(const proposal_mark_t &pmmt, const xa_branch_t &branch,
+  void xa_resurrect(const proposal_mark_t &pmmt, const xa_branch_t &branch,
                     const xa_addr_t &maddr);
 
-  void copy_xa_when_prepare(const gcn_tuple_t &xa_gcn,
+  void xa_copy_when_prepare(const gcn_tuple_t &xa_gcn,
                             const xa_branch_t &xa_branch);
 
-  void copy_xa_when_commit(const gcn_tuple_t &xa_gcn,
+  void xa_copy_when_commit(const gcn_tuple_t &xa_gcn,
                            const xa_addr_t &xa_maddr);
 
+  // state committed
   bool is_whole_committed() const {
-    return !undo_ptr_is_active(undo_ptr) && cmmt.is_whole_committed();
+    return is_slot_committed() && is_cmmt_committed();
+  }
+  bool is_slot_committed() const { return !undo_addr_t::decode_active(undo_ptr); }
+  bool is_cmmt_committed() const { return cmmt.is_whole_committed(); }
+
+  // state allocated;
+  bool is_slot_alloced() const { return undo_ptr != UNDO_PTR_NULL; }
+  bool is_cmmt_alloced() const { return cmmt.is_alloced(); }
+
+  bool is_whole_alloced() const {
+    return is_slot_alloced() && is_cmmt_alloced();
+  }
+  // state initial;
+  bool is_slot_initial() const { return undo_ptr == UNDO_PTR_NULL; }
+  bool is_cmmt_initial() const { return cmmt.is_initial(); }
+  bool is_whole_initial() const {
+    return is_slot_initial() && is_cmmt_initial();
   }
 
-  /** Whether has allocated txn slot for active transaction. */
-  bool alloced() const { return undo_ptr != UNDO_PTR_NULL; }
-};
-
-/** Transaction object if active. */
-struct txn_rw_t {
- public:
-  // referenced trx object if active.
-  trx_t *trx;
-  // fixed txn slot buf block object if active.
-  buf_block_t *block;
-
-  // Txn slot address and transaction state.
-  undo_ptr_t undo_ptr;
-
- public:
-  txn_rw_t() : trx(nullptr), block(nullptr), undo_ptr(UNDO_PTR_NULL) {}
-
-  txn_rw_t(trx_t *trx_arg, buf_block_t *block_arg, undo_ptr_t undo_ptr_arg)
-      : trx(trx_arg), block(block_arg), undo_ptr(undo_ptr_arg) {}
-
-  void reset() {
-    ut_a(block == nullptr);
-
-    trx = nullptr;
-    block = nullptr;
-    undo_ptr = UNDO_PTR_NULL;
-  }
-
-  bool alloced() const { return undo_ptr != UNDO_PTR_NULL; }
-
-  bool is_active() const {
-    return trx != nullptr && undo_ptr != UNDO_PTR_NULL &&
-           undo_ptr_is_active(undo_ptr);
-  }
-
-  /** release the txn slot buf block fix count. */
-  void release_slot() {
-    if (block) {
-      ut_ad(was_slot_fixed());
-      buf_block_unfix(block);
-      block = nullptr;
-    }
-  }
-
-  bool was_slot_fixed() const {
-    return block != nullptr && block->page.buf_fix_count.load() > 0;
-  }
-};
-
-/** transaction identity include trx_id and txn slot address.*/
-struct txn_id_t {
- public:
-  trx_id_t trx_id;
-  undo_ptr_t undo_ptr;
-
- public:
-  txn_id_t() : trx_id(0), undo_ptr(UNDO_PTR_NULL) {}
-
-  txn_id_t(trx_id_t trx_id_arg, undo_ptr_t undo_ptr_arg)
-      : trx_id(trx_id_arg), undo_ptr(undo_ptr_arg) {}
-
-  bool alloced() const { return undo_ptr != UNDO_PTR_NULL; }
+  const gcn_tuple_t &xa_gcn() const { return m_xa_gcn; }
+  const proposal_mark_t &xa_pmmt() const { return m_xa_pmmt; }
+  const xa_addr_t &xa_maddr() const { return m_xa_maddr; }
+  const xa_branch_t &xa_branch() const { return m_xa_branch; }
 };
 
 /**
@@ -172,15 +150,23 @@ struct txn_id_t {
 */
 struct txn_index_t {
  public:
-  /** undo log header address */
-  std::atomic<undo_ptr_t> uba;
   /** scn number */
   std::atomic<scn_t> scn;
+  /** undo log header address */
+  std::atomic<undo_ptr_t> uba;
   /** gcn number */
   std::atomic<gcn_t> gcn;
 
+  txn_index_t() : scn(SCN_NULL), uba(UNDO_PTR_NULL), gcn(GCN_NULL) {}
+
+  void copy_from_txn_desc(const txn_desc_t &txn_desc) {
+      scn = txn_desc.cmmt.scn;
+      uba = txn_desc.undo_ptr;
+      gcn = txn_desc.cmmt.gcn;
+  }
+
   bool is_whole_committed() const {
-    return !undo_ptr_is_active(uba.load()) && scn.load() != SCN_NULL &&
+    return !undo_addr_t::decode_active(uba.load()) && scn.load() != SCN_NULL &&
            gcn.load() != GCN_NULL;
   }
 };
@@ -192,12 +178,31 @@ struct txn_index_t {
    3) gcn
 */
 struct txn_info_t {
+ public:
   /** scn number */
   scn_t scn;
   /** undo log header address */
   undo_ptr_t undo_ptr;
   /** gcn number */
   gcn_t gcn;
+
+  txn_info_t() : scn(SCN_NULL), undo_ptr(UNDO_PTR_NULL), gcn(GCN_NULL) {}
+
+  txn_info_t(const scn_t scn_arg, const undo_ptr_t undo_ptr_arg,
+             const gcn_t gcn_arg)
+      : scn(scn_arg), undo_ptr(undo_ptr_arg), gcn(gcn_arg) {}
+
+  txn_info_t(const txn_desc_t &txn_desc) {
+    scn = txn_desc.cmmt.scn;
+    undo_ptr = txn_desc.undo_ptr;
+    gcn = txn_desc.cmmt.gcn;
+  }
+
+  txn_info_t(const txn_index_t &txn_index) {
+    scn = txn_index.scn.load();
+    undo_ptr = txn_index.uba.load();
+    gcn = txn_index.gcn.load();
+  }
 };
 
 namespace lizard {
@@ -255,7 +260,8 @@ struct txn_sys_t {
   /** Whether scn and undo_ptr come from special temporary transaction
    * description.*/
   bool is_temporary(scn_t scn, undo_ptr_t undo_ptr) {
-    if (scn == txn_desc_temp.cmmt.scn && undo_ptr == txn_desc_temp.undo_ptr)
+    if (scn == txn_desc_temp.cmmt.scn &&
+        undo_ptr == txn_desc_temp.undo_ptr)
       return true;
 
     return false;
@@ -342,8 +348,8 @@ struct txn_sys_t {
  *
  * @retval		proposal commit mark.
  * */
-proposal_mark_t trx_prepare_mark(trx_t *trx, trx_undo_t *undo,
-                                 trx_ulogf_t *log_hdr, mtr_t *mtr);
+proposal_mark_t trx_prepare_in_tc_mark(trx_t *trx, trx_undo_t *undo,
+                                       trx_ulogf_t *log_hdr, mtr_t *mtr);
 
 /**
   Assign a new commit scn for the transaction when commit
@@ -361,52 +367,6 @@ proposal_mark_t trx_prepare_mark(trx_t *trx, trx_undo_t *undo,
 commit_mark_t trx_commit_mark(trx_t *trx, commit_mark_t *scn_ptr,
                               trx_undo_t *undo, page_t *undo_hdr_page,
                               ulint hdr_offset, bool *serialised, mtr_t *mtr);
-
-/** Commit txn memory structure after txn slot mini-transaction commit.
- *
- * @param[in/out]		trx
- * @param[in]			serialised */
-void txn_commit_in_memory(trx_t *trx, bool serialised);
-
-/** Get active transaction according to txn rec.
- *
- * @param[in/out]	txn rec
- * @param[in]		increment ref count
- * @param[in]		optional trx which is used to get local min active tid
- *
- * @retval	txn rw object.
- * */
-txn_rw_t txn_rw_is_active(txn_rec_t *txn_rec, bool do_ref_count,
-                          const trx_t *optional_trx);
-
-/** Get active transaction according to txn rw.
- *
- * @param[in]		txn rw
- * @param[in]		increment ref count
- *
- * @retval	txn rw object.
- * */
-txn_rw_t txn_rw_is_active(const txn_rw_t &txn_rw, bool do_ref_count);
-
-/** Get active transaction according to txn identity.
- *
- * @param[in]		txn identity
- * @param[in]		increment ref count
- *
- * @retval	txn rw object.
- * */
-txn_rw_t txn_rw_is_active(const txn_id_t &txn_id, bool do_ref_count);
-
-/**
- * Judge transaction have committed through txn slot.
- *
- * @param[in]	txn rw object
- *
- * @retval	true	Committed
- * @retval	false	Active
- * */
-bool txn_rw_is_committed_in_memory(const txn_rw_t &txn_rw);
-
 /**
    Resurrect txn undo log segment,
    Maybe the trx didn't have m_redo update/insert undo log.
@@ -435,8 +395,7 @@ bool trx_is_txn_rseg_assigned(const trx_t *trx);
 */
 bool trx_is_txn_rseg_updated(const trx_t *trx);
 
-/** Load min active trx id which is cached within trx struct. */
-extern trx_id_t trx_load_min_active_tid(const trx_t *trx);
+extern trx_rseg_t *trx_get_txn_rseg(const trx_t *trx);
 
 /**
   Get a TXN rseg by XID.
@@ -470,22 +429,6 @@ bool txn_rseg_check_xid_mapping(const XID *xid, const trx_rseg_t *expect_rseg);
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
 
-/* Assert the txn_desc is initial */
-#define assert_txn_desc_initial(trx)                        \
-  do {                                                      \
-    ut_a((trx)->txn_desc.undo_ptr == UNDO_PTR_NULL &&       \
-         lizard::commit_mark_state((trx)->txn_desc.cmmt) == \
-             SCN_STATE_INITIAL);                            \
-  } while (0)
-
-/* Assert the txn_desc is allocated */
-#define assert_txn_desc_allocated(trx)                      \
-  do {                                                      \
-    ut_a((trx)->txn_desc.undo_ptr != UNDO_PTR_NULL &&       \
-         lizard::commit_mark_state((trx)->txn_desc.cmmt) == \
-             SCN_STATE_INITIAL);                            \
-  } while (0)
-
 #define assert_trx_in_recovery(trx)                                            \
   do {                                                                         \
     if ((trx)->rsegs.m_txn.rseg != NULL && (trx)->rsegs.m_redo.rseg == NULL) { \
@@ -495,8 +438,6 @@ bool txn_rseg_check_xid_mapping(const XID *xid, const trx_rseg_t *expect_rseg);
 
 #else
 
-#define assert_txn_desc_initial(trx)
-#define assert_txn_desc_allocated(trx)
 #define assert_trx_in_recovery(trx)
 
 #endif

@@ -89,7 +89,7 @@ static void export_lizard_status(void) {
 
   generic_vars.current_gcn = gcs_load_gcn();
 
-  generic_vars.purged_gcn = gcs_get_purged_gcn();
+  generic_vars.purged_gcn = gcs_clean_purged_gcn();
 
   generic_vars.txn_undo_log_recycle = generic_stats.txn_undo_log_recycle;
 
@@ -124,8 +124,13 @@ static void export_lizard_status(void) {
   generic_vars.txn_read_guess_request = generic_stats.txn_read_guess_request;
   generic_vars.txn_read_guess_fail = generic_stats.txn_read_guess_fail;
 
-  generic_vars.tcn_cache_hit = generic_stats.tcn_cache_hit;
-  generic_vars.tcn_cache_miss = generic_stats.tcn_cache_miss;
+  generic_vars.tcn_cache_hit = lizard::gcs->ccache.hit_counter();
+  generic_vars.tcn_cache_miss = lizard::gcs->ccache.miss_counter();
+  generic_vars.tcn_cache_write = lizard::gcs->ccache.write_counter();
+
+  generic_vars.query_wait_count = generic_stats.query_wait_count;
+  generic_vars.query_wait_time = generic_stats.query_wait_time;
+  generic_vars.query_wait_timeout = generic_stats.query_wait_timeout;
 }
 
 static SHOW_VAR lizard_status_variables[] = {
@@ -185,8 +190,8 @@ static SHOW_VAR lizard_status_variables[] = {
     {"scan_cleanout_gpp_clean", (char *)&generic_vars.scan_cleanout_gpp_clean,
      SHOW_LONG, SHOW_SCOPE_GLOBAL},
 
-    {"ddl_cleanout_clean", (char *)&generic_vars.ddl_cleanout_clean,
-     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+    {"ddl_cleanout_clean", (char *)&generic_vars.ddl_cleanout_clean, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
 
     {"commit_cleanout_clean", (char *)&generic_vars.commit_cleanout_clean,
      SHOW_LONG, SHOW_SCOPE_GLOBAL},
@@ -251,6 +256,18 @@ static SHOW_VAR lizard_status_variables[] = {
      SHOW_SCOPE_GLOBAL},
 
     {"tcn_cache_miss", (char *)&generic_vars.tcn_cache_miss, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"tcn_cache_write", (char *)&generic_vars.tcn_cache_write, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"query_wait_count", (char *)&generic_vars.query_wait_count, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"query_wait_time", (char *)&generic_vars.query_wait_time, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"query_wait_timeout", (char *)&generic_vars.query_wait_timeout, SHOW_LONG,
      SHOW_SCOPE_GLOBAL},
 
     {NullS, NullS, SHOW_LONG, SHOW_SCOPE_GLOBAL}};

@@ -131,13 +131,11 @@ dberr_t dd_index_init_txn_desc(dict_index_t *index, trx_t *trx) {
     mutex_exit(&trx->undo_mutex);
 
     if (err == DB_SUCCESS) {
-      assert_trx_commit_mark_initial(trx);
-      assert_undo_ptr_allocated(trx->txn_desc.undo_ptr);
-      ut_ad(undo_ptr_is_active(trx->txn_desc.undo_ptr));
+      ut_ad(trx->txn_desc.is_cmmt_initial());
+      ut_ad(trx->txn_desc.is_slot_alloced());
+      ut_ad(!trx->txn_desc.is_slot_committed());
 
-      index->txn.uba = trx->txn_desc.undo_ptr;
-      index->txn.scn = trx->txn_desc.cmmt.scn;
-      index->txn.gcn = trx->txn_desc.cmmt.gcn;
+      index->txn.copy_from_txn_desc(trx->txn_desc);
     }
   }
 
@@ -164,10 +162,10 @@ bool dd_index_modification_visible(
       GCN_NULL
   };
 
-  if (undo_ptr_is_active(rec_txn.undo_ptr)) {
+  if (undo_addr_t::decode_active(rec_txn.undo_ptr)) {
     mutex_enter(&dict_sys->mutex);
 
-    if (!undo_ptr_is_active(index->txn.uba.load())) {
+    if (!undo_addr_t::decode_active(index->txn.uba.load())) {
       rec_txn.scn = index->txn.scn.load();
       rec_txn.gcn = index->txn.gcn.load();
       rec_txn.undo_ptr = index->txn.uba.load();
@@ -181,8 +179,8 @@ bool dd_index_modification_visible(
     index->txn.scn.store(rec_txn.scn);
     index->txn.gcn.store(rec_txn.gcn);
 
-    ut_ad(undo_ptr_get_slot(index->txn.uba.load()) ==
-          undo_ptr_get_slot(rec_txn.undo_ptr));
+    ut_ad(undo_addr_t::decode_slot(index->txn.uba.load()) ==
+          undo_addr_t::decode_slot(rec_txn.undo_ptr));
 
     /** Copy onto index->txn from lookup. */
     index->txn.uba.store(rec_txn.undo_ptr);

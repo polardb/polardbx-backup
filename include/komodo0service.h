@@ -160,7 +160,6 @@ struct rseg_stat_t {
   uint64_t secondary_pages;
 };
 
-
 /** Undo tablespace status include purge/erase state */
 class trunc_status_t {
  public:
@@ -168,12 +167,8 @@ class trunc_status_t {
       : undo_name(),
         file_pages(0),
         rseg_stat(),
-        oldest_history_utc(0),
-        oldest_secondary_utc(0),
-        oldest_history_scn(0),
-        oldest_secondary_scn(0),
-        oldest_history_gcn(0),
-        oldest_secondary_gcn(0) {}
+        oldest_history_cn(),
+        oldest_secondary_cn() {}
 
   void aggregate(const rseg_stat_t &value) {
     rseg_stat.rseg_pages += value.rseg_pages;
@@ -185,40 +180,21 @@ class trunc_status_t {
 
   std::string undo_name;
   uint64_t file_pages;
-
   rseg_stat_t rseg_stat;
 
-  utc_t oldest_history_utc;
-  utc_t oldest_secondary_utc;
-
-  scn_t oldest_history_scn;
-  scn_t oldest_secondary_scn;
-
-  gcn_t oldest_history_gcn;
-  gcn_t oldest_secondary_gcn;
+  cn_order_t oldest_history_cn;
+  cn_order_t oldest_secondary_cn;
 };
 
 class purge_status_t {
  public:
   purge_status_t()
-      : history_length(0),
-        current_scn(0),
-        current_gcn(0),
-        purged_scn(0),
-        purged_gcn(0),
-        erased_scn(0),
-        erased_gcn(0) {}
+      : history_length(0), current_cn(), purged_cn(), erased_cn() {}
 
   uint64_t history_length;
-
-  scn_t current_scn;
-  gcn_t current_gcn;
-
-  scn_t purged_scn;
-  gcn_t purged_gcn;
-
-  scn_t erased_scn;
-  gcn_t erased_gcn;
+  cn_order_t current_cn;
+  cn_order_t purged_cn;
+  cn_order_t erased_cn;
 };
 
 }  // namespace komodo

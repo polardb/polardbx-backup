@@ -225,7 +225,7 @@ bool lock_check_trx_id_sanity(trx_id_t trx_id, const rec_t *rec,
                               const dict_index_t *index, const ulint *offsets) {
   ut_ad(rec_offs_validate(rec, index, offsets));
 
-  trx_id_t next_trx_id = trx_sys_get_next_trx_id_or_no();
+  trx_id_t next_trx_id = lizard::gcs_load_next_tid();
   bool is_ok = trx_id < next_trx_id;
 
   if (!is_ok) {
@@ -244,7 +244,8 @@ bool lock_clust_rec_cons_read_sees(
     dict_index_t *index,    /*!< in: clustered index */
     const ulint *offsets,   /*!< in: rec_get_offsets(rec, index) */
     btr_pcur_t *pcur,       /*!< in: current pcursor that define position */
-    lizard::Vision *vision) /*!< in: consistent read view */
+    lizard::Vision *vision, /*!< in: consistent read view */
+    trx_t *trx)             /*!< in: optional trx */
 {
   ut_ad(!index->table->is_temporary());
   ut_ad(index->is_clustered());
@@ -261,7 +262,7 @@ bool lock_clust_rec_cons_read_sees(
   /** Lizard: the following codes is a check */
   const txn_layout_t layout = TL_CLOVER;
   txn_rec_t txn_rec(rec, index, offsets, layout);
-  Cleanout_ctx_t cctx(pcur);
+  Cleanout_ctx_t cctx(trx, pcur);
 
   /** Try to see optimistically. */
   if (lizard::txn_rec_try_see(&txn_rec, layout, vision, cctx(MTR_LOG_NONE))) {
@@ -970,7 +971,14 @@ The difficulties to keep in mind here:
 @retval   true   the caller should double check in a synchronized way if
                  the seen trx_id is still active or not
 */
-static bool can_older_trx_be_still_active(trx_id_t max_old_active_id) {
+static bool can_older_trx_be_still_active(trx_id_t max_old_active_id,
+                                          const trx_t *optional_trx) {
+  /** Trx has cached min active tid which is not such flesh.*/
+  if (optional_trx &&
+      max_old_active_id < lizard::trx_load_min_active_tid(optional_trx)) {
+    return false;
+  }
+
   /** Lizard: We have maintained min active id globally. */
   return lizard::gcs_load_min_active_tid() <= max_old_active_id;
 
@@ -1017,7 +1025,8 @@ static bool can_older_trx_be_still_active(trx_id_t max_old_active_id) {
  is still active. */
 static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
                                            dict_index_t *index,
-                                           const ulint *offsets) {
+                                           const ulint *offsets,
+                                           const trx_t *optional_trx) {
   txn_rw_t txn_rw;
   trx_id_t max_trx_id;
   const page_t *page = page_align(rec);
@@ -1038,7 +1047,8 @@ static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
 
   DBUG_EXECUTE_IF("ib_skip_check_page_max_trx_id", goto requires_clust_rec;);
 
-  if (!recv_recovery_is_on() && !can_older_trx_be_still_active(max_trx_id)) {
+  if (!recv_recovery_is_on() &&
+      !can_older_trx_be_still_active(max_trx_id, optional_trx)) {
     txn_rw.reset();
 
   } else if (!lock_check_trx_id_sanity(max_trx_id, rec, index, offsets)) {
@@ -1049,8 +1059,8 @@ static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
     x-lock. We have to look in the clustered index. */
 
   } else {
-  [[maybe_unused]] requires_clust_rec:
-    txn_rw = row_vers_impl_x_locked(rec, index, offsets);
+    [[maybe_unused]] requires_clust_rec
+        : txn_rw = row_vers_impl_x_locked(rec, index, offsets);
   }
 
   return (txn_rw);
@@ -1088,17 +1098,18 @@ static bool lock_rec_other_trx_holds_expl(ulint precise_mode,
     ulint heap_no = page_rec_get_heap_no(rec);
     mutex_enter(&trx_sys->mutex);
 
-    for (auto t : trx_sys->rw_trx_list) {
+    lizard::gcs_iterate_rw_trx([&](trx_t *trx) -> bool {
       const lock_t *expl_lock =
-          lock_rec_has_expl(precise_mode, block, heap_no, t);
+          lock_rec_has_expl(precise_mode, block, heap_no, trx);
 
       if (expl_lock && expl_lock->trx != impl.trx) {
         /* An explicit lock is held by trx other than
         the trx holding the implicit lock. */
         holds = true;
-        break;
+        return true;
       }
-    }
+      return false;
+    });
 
     mutex_exit(&trx_sys->mutex);
   }
@@ -4299,11 +4310,11 @@ static ulint lock_remove_recovered_trx_record_locks(
 
   mutex_enter(&trx_sys->mutex);
 
-  for (trx_t *trx : trx_sys->rw_trx_list) {
+  lizard::gcs_iterate_rw_trx([&n_recovered_trx, &table](trx_t *trx) -> bool {
     assert_trx_in_rw_list(trx);
 
     if (!trx->is_recovered) {
-      continue;
+      return false;
     }
     /* We need trx->mutex to iterate over trx->lock.trx_lock and it is needed by
     lock_table_remove_low() but we haven't acquired it yet. */
@@ -4337,7 +4348,8 @@ static ulint lock_remove_recovered_trx_record_locks(
 
     trx_mutex_exit(trx);
     ++n_recovered_trx;
-  }
+    return false;
+  });
 
   mutex_exit(&trx_sys->mutex);
 
@@ -4537,7 +4549,7 @@ void lock_print_info_summary(FILE *file) {
       file);
 
   fprintf(file, "Trx id counter " TRX_ID_FMT "\n",
-          trx_sys_get_next_trx_id_or_no());
+          lizard::gcs_load_next_tid());
 
   fprintf(file,
           "Purge done for trx's scn < " TRX_ID_FMT " undo n:o < " TRX_ID_FMT
@@ -4648,16 +4660,18 @@ track where the iterator was up to and we do that using an ordinal value. */
 
 class TrxListIterator {
  public:
-  TrxListIterator() : m_index() {
+  TrxListIterator() : m_index(0), m_shard(0) {
     /* We iterate over the RW trx list only. */
-
-    m_trx_list = &trx_sys->rw_trx_list;
+    m_tid_list = lizard::gcs_tid_list(m_shard);
+    m_tid_list->lock();
   }
+
+  virtual ~TrxListIterator() { ut_ad(m_tid_list == nullptr); }
 
   /** Get the current transaction whose ordinality is m_index.
   @return current transaction or 0 */
 
-  const trx_t *current() { return (reposition()); }
+  const trx_t *current(Tid_list_t **list) { return (reposition(list)); }
 
   /** Advance the transaction current ordinal value and reset the
   transaction lock ordinal value */
@@ -4670,22 +4684,51 @@ class TrxListIterator {
   TrxLockIterator &lock_iter() { return (m_lock_iter); }
 
  private:
+  /** Switch to next tid list. return false if end. */
+  bool next_shard() {
+    ut_ad(m_tid_list->lock_own());
+
+    /** Clean current list. */
+    m_tid_list->unlock();
+    m_tid_list = nullptr;
+
+    m_shard++;
+    if ((m_tid_list = lizard::gcs_tid_list(m_shard)) != nullptr) {
+      m_tid_list->lock();
+
+      m_index = 0;
+      m_lock_iter.rewind();
+      return true;
+    }
+
+    return false;
+  }
+
   /** Reposition the "cursor" on the current transaction. If it
   is the first time then the "cursor" will be positioned on the
   first transaction.
 
   @return transaction instance or 0 */
-  const trx_t *reposition() const {
+  const trx_t *reposition(Tid_list_t **list) {
     ulint i = 0;
 
+  next_list:
+    i = 0;
     /* Make the transaction at the ordinal value of m_index
     the current transaction. ie. reposition/restore */
 
-    for (auto trx : *m_trx_list) {
+    for (auto trx : *m_tid_list->get_list()) {
       if (i++ == m_index) {
+        if (list) {
+          *list = m_tid_list;
+        }
         return trx;
       }
       check_trx_state(trx);
+    }
+
+    if (next_shard()) {
+      goto next_list;
     }
 
     return nullptr;
@@ -4694,8 +4737,10 @@ class TrxListIterator {
   /** Ordinal value of the transaction in the current transaction list */
   ulint m_index;
 
+  size_t m_shard;
+
   /** Current transaction list */
-  decltype(trx_sys->rw_trx_list) *m_trx_list;
+  Tid_list_t *m_tid_list;
 
   /** For iterating over a transaction's locks */
   TrxLockIterator m_lock_iter;
@@ -4742,7 +4787,7 @@ This function will temporarily release the exclusive global latch and the
 trx_sys_t::mutex if the page was read from disk.
 @param[in]  lock  the record lock
 @return true if a page was successfully read from the tablespace */
-static bool lock_rec_fetch_page(const lock_t *lock) {
+static bool lock_rec_fetch_page(const lock_t *lock, Tid_list_t *tid_list) {
   ut_ad(lock_get_type_low(lock) == LOCK_REC);
 
   const page_id_t page_id = lock->rec_lock.page_id;
@@ -4758,6 +4803,8 @@ static bool lock_rec_fetch_page(const lock_t *lock) {
     locksys::Unsafe_global_latch_manipulator::exclusive_unlatch();
 
     mutex_exit(&trx_sys->mutex);
+
+    tid_list->unlock();
 
     DEBUG_SYNC_C("innodb_monitor_before_lock_page_read");
 
@@ -4776,6 +4823,8 @@ static bool lock_rec_fetch_page(const lock_t *lock) {
 
     mutex_enter(&trx_sys->mutex);
 
+    tid_list->lock();
+
     return (true);
   }
 
@@ -4787,6 +4836,7 @@ static bool lock_rec_fetch_page(const lock_t *lock) {
 static bool lock_trx_print_locks(
     FILE *file,            /*!< in/out: File to write */
     const trx_t *trx,      /*!< in: current transaction */
+    Tid_list_t *tid_list,  /*!< in: trx list which include trx */
     TrxLockIterator &iter, /*!< in: transaction lock iterator */
     bool load_block)       /*!< in: if true then read block
                            from disk */
@@ -4802,7 +4852,7 @@ static bool lock_trx_print_locks(
         /* Note: lock_rec_fetch_page() will release both the exclusive global
         latch and the trx_sys_t::mutex if it does a read from disk. */
 
-        if (lock_rec_fetch_page(lock)) {
+        if (lock_rec_fetch_page(lock, tid_list)) {
           /* We need to resync the
           current transaction. */
           return (false);
@@ -4870,9 +4920,11 @@ void lock_print_info_all_transactions(FILE *file) {
   /* Control whether a block should be fetched from the buffer pool. */
   bool load_block = true;
   bool monitor = srv_print_innodb_lock_monitor;
+  Tid_list_t *tid_list = nullptr;
 
-  while ((trx = trx_iter.current()) != nullptr) {
+  while ((trx = trx_iter.current(&tid_list)) != nullptr) {
     check_trx_state(trx);
+    ut_ad(tid_list->lock_own());
 
     if (trx != prev_trx) {
       lock_trx_print_wait_and_mvcc_state(file, trx);
@@ -4890,7 +4942,7 @@ void lock_print_info_all_transactions(FILE *file) {
       /* Print the locks owned by the current transaction. */
       TrxLockIterator &lock_iter = trx_iter.lock_iter();
 
-      if (!lock_trx_print_locks(file, trx, lock_iter, load_block)) {
+      if (!lock_trx_print_locks(file, trx, tid_list, lock_iter, load_block)) {
         /* Resync trx_iter, the trx_sys->mutex and exclusive global latch were
         temporarily released. A page was successfully read in. We need to print
         its contents on the next call to lock_trx_print_locks(). On the next
@@ -5002,10 +5054,7 @@ static void rec_queue_validate_latched(const buf_block_t *block,
             const lock_t *other_lock = lock_rec_other_has_expl_req(
                 LOCK_S, block, true, heap_no, impl_trx);
 
-            bool active = false;
-            scn_list_mutex_enter();
-            active = impl_trx->txn_desc.cmmt.scn == SCN_NULL;
-            scn_list_mutex_exit();
+            bool active = lizard::gcs->scn.is_slot_active(impl_trx);
 
             /* The impl_trx is holding an implicit lock on the given 'rec'.
             So there cannot be another explicit granted lock. Also, there can
@@ -5119,7 +5168,7 @@ static void lock_validate_table_locks() {
   ut_ad(locksys::owns_exclusive_global_latch());
   ut_ad(trx_sys_mutex_own());
 
-  for (const trx_t *trx : trx_sys->rw_trx_list) {
+  lizard::gcs_iterate_rw_trx([](trx_t *trx) -> bool {
     check_trx_state(trx);
 
     for (const lock_t *lock : trx->lock.trx_locks) {
@@ -5127,7 +5176,8 @@ static void lock_validate_table_locks() {
         lock_table_queue_validate(lock->tab_lock.table);
       }
     }
-  }
+    return false;
+  });
 }
 
 /** Validate a record lock's block */
@@ -5333,7 +5383,6 @@ static void lock_rec_convert_impl_to_expl_for_trx(
     add its own lock, it will still have to wait for shard latch before adding
     her lock. However it does not cost us much to simply take the trx->mutex
     and avoid this whole shaky reasoning. */
-    trx_mutex_enter(trx);
 
 #ifdef UNIV_DEBUG
     if (index->is_clustered() || index->is_panda()) {
@@ -5345,18 +5394,21 @@ static void lock_rec_convert_impl_to_expl_for_trx(
     }
 #endif
 
-    ut_ad(!trx_state_eq(trx, TRX_STATE_NOT_STARTED));
+    if (!lizard::txn_rw_is_committed_in_memory(txn_rw)) {
+      trx_mutex_enter(trx);
 
-    if (!lizard::txn_rw_is_committed_in_memory(txn_rw) &&
-        !lock_rec_has_expl(LOCK_X | LOCK_REC_NOT_GAP, block, heap_no, trx)) {
-      ulint type_mode;
+      ut_ad(!trx_state_eq(trx, TRX_STATE_NOT_STARTED));
 
-      type_mode = (LOCK_REC | LOCK_X | LOCK_REC_NOT_GAP);
+      if (!lock_rec_has_expl(LOCK_X | LOCK_REC_NOT_GAP, block, heap_no, trx)) {
+        ulint type_mode;
 
-      lock_rec_add_to_queue(type_mode, block, heap_no, index, trx, true);
+        type_mode = (LOCK_REC | LOCK_X | LOCK_REC_NOT_GAP);
+
+        lock_rec_add_to_queue(type_mode, block, heap_no, index, trx, true);
+      }
+
+      trx_mutex_exit(trx);
     }
-
-    trx_mutex_exit(trx);
   }
 
   trx_release_reference(trx);
@@ -5386,7 +5438,7 @@ void lock_rec_convert_impl_to_expl(const buf_block_t *block, const rec_t *rec,
   } else {
     ut_ad(!dict_index_is_online_ddl(index));
 
-    txn_rw = lock_sec_rec_some_has_impl(rec, index, offsets);
+    txn_rw = lock_sec_rec_some_has_impl(rec, index, offsets, optional_trx);
     if (txn_rw.trx) {
       DEBUG_SYNC_C("lock_rec_convert_impl_to_expl_will_validate");
       ut_ad(txn_rw.was_slot_fixed());
@@ -6065,6 +6117,7 @@ lock (table or rec) against the table.
 @param[in]  table   the table for which we perform the search
 @return lock if found */
 static const lock_t *lock_table_locks_lookup(const dict_table_t *table) {
+  lock_t *in_lock = nullptr;
   ut_a(table != nullptr);
   /* We are going to iterate over multiple transactions, so even though we know
   which table we are looking for we can not narrow required latch to just the
@@ -6073,7 +6126,7 @@ static const lock_t *lock_table_locks_lookup(const dict_table_t *table) {
   ut_ad(locksys::owns_exclusive_global_latch());
   ut_ad(trx_sys_mutex_own());
 
-  for (auto trx : trx_sys->rw_trx_list) {
+  lizard::gcs_iterate_rw_trx([&table, &in_lock](trx_t *trx) -> bool {
     check_trx_state(trx);
 
     for (auto lock : trx->lock.trx_locks) {
@@ -6083,15 +6136,18 @@ static const lock_t *lock_table_locks_lookup(const dict_table_t *table) {
         ut_ad(!dict_index_is_online_ddl(lock->index) ||
               lock->index->is_clustered());
         if (lock->index->table == table) {
-          return (lock);
+          in_lock = lock;
+          return true;
         }
       } else if (lock->tab_lock.table == table) {
-        return (lock);
+        in_lock = lock;
+        return true;
       }
     }
-  }
+    return false;
+  });
 
-  return (nullptr);
+  return (in_lock);
 }
 #endif /* UNIV_DEBUG */
 

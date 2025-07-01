@@ -47,9 +47,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0types.h"
 
 #ifndef UNIV_HOTBACKUP
-#include "que0types.h"
+#include "lizard0gcs0read0types.h"
 #include "lizard0undo0types.h"
-#include "lizard0read0types.h"
+#include "que0types.h"
 
 struct urec_trx_t;
 

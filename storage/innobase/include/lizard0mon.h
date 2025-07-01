@@ -127,6 +127,12 @@ struct generic_vars_t {
 
   ulint tcn_cache_hit;
   ulint tcn_cache_miss;
+  ulint tcn_cache_write;
+
+  /** Global query wait counter. */
+  ulint query_wait_count;
+  ulint query_wait_time;
+  ulint query_wait_timeout;
 };
 
 struct generic_stats_t {
@@ -212,8 +218,9 @@ struct generic_stats_t {
   ulint_ctr_1_t txn_read_guess_request;
   ulint_ctr_1_t txn_read_guess_fail;
 
-  ulint_ctr_1_t tcn_cache_hit;
-  ulint_ctr_1_t tcn_cache_miss;
+  ulint_ctr_1_t query_wait_count;
+  ulint_ctr_1_t query_wait_time;
+  ulint_ctr_1_t query_wait_timeout;
 };
 
 extern bool stat_enabled;
@@ -255,16 +262,6 @@ inline void index_lock_guess_clust_stat(bool hit) {
     generic_stats.index_lock_guess_clust_hit.inc();
   } else {
     generic_stats.index_lock_guess_clust_miss.inc();
-  }
-}
-
-inline void tcn_cache_stat(bool hit) {
-  if (!stat_enabled) return;
-
-  if (hit) {
-    generic_stats.tcn_cache_hit.inc();
-  } else {
-    generic_stats.tcn_cache_miss.inc();
   }
 }
 

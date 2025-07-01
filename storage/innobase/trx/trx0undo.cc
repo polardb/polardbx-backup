@@ -62,10 +62,10 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
 #include "lizard0mon.h"
-#include "lizard0scn.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
 #include "lizard0xa.h"
+#include "lizard0txn0slot0types.h"
 
 #include "sql/binlog/komodo0binlog0xa0specification.h" 
 
@@ -883,6 +883,13 @@ byte *trx_undo_parse_page_header(mlog_id_t type, const byte *ptr,
                                  mtr_t *mtr) {
   trx_id_t trx_id = mach_u64_parse_compressed(&ptr, end_ptr);
 
+  if (ptr != nullptr) {
+    tid_meta_t meta;
+    meta.tid = trx_id;
+    recv_sys->cn_recover->need_recovery(true);
+    recv_sys->cn_recover->recover_tid(meta);
+  }
+
   if (ptr != nullptr && page != nullptr) {
     switch (type) {
       case MLOG_UNDO_HDR_CREATE:
@@ -1407,7 +1414,7 @@ static trx_undo_t *trx_undo_mem_init(
   page_t *last_page;
   trx_undo_rec_t *rec;
   XID xid;
-  slot_addr_t slot_addr;
+  slot_addr_t slot_addr(SLOT_PTR_NULL);
 
   ut_a(id < TRX_RSEG_N_SLOTS);
 
@@ -1647,7 +1654,7 @@ trx_undo_t *trx_undo_mem_create(trx_rseg_t *rseg, ulint id, ulint type,
   /** Lizard: init undo scn */
   undo->cmmt.reset();
   undo->prev_image.reset();
-  undo->xes_storage = XES_ALLOCATED_NONE;
+  undo->xes_storage = xes_storage_t::v0();
   undo->tags = 0;
   undo->pmmt.reset();
   undo->branch.reset();
@@ -1671,7 +1678,7 @@ trx_undo_t *trx_undo_mem_create(trx_rseg_t *rseg, ulint id, ulint type,
 
       if (prev_image) {
         /** Set undo->prev_image if a valid prev_image provided. */
-        assert_commit_mark_allocated(*prev_image);
+        ut_ad(prev_image->is_alloced());
         undo->prev_image = *prev_image;
       }
     }
@@ -1711,7 +1718,7 @@ static void trx_undo_mem_init_for_reuse(
   /** Lizard: init undo scn */
   undo->cmmt.reset();
   undo->prev_image.reset();
-  undo->xes_storage = XES_ALLOCATED_NONE;
+  undo->xes_storage = xes_storage_t::v0();
   undo->tags = 0;
   undo->pmmt.reset();
   undo->branch.reset();
@@ -1724,7 +1731,7 @@ static void trx_undo_mem_init_for_reuse(
      * must be provided. */
     ut_ad(offset != 0);
     ut_ad(!(slot_addr == lizard::txn_sys_t::SLOT_ADDR_NULL));
-    assert_commit_mark_allocated(prev_image);
+    ut_ad(prev_image.is_alloced());
 
     undo->flag |= TRX_UNDO_FLAG_TXN;
     undo->prev_image = prev_image;
@@ -1761,8 +1768,8 @@ void trx_undo_mem_free(trx_undo_t *undo) /*!< in: the undo object to be freed */
   ulint id;
   page_t *undo_page;
   commit_mark_t prev_image = CMMT_LOST;
-  slot_addr_t slot_addr;
-  uint8 xes_storage = XES_ALLOCATED_NONE;
+  slot_addr_t slot_addr(SLOT_PTR_NULL);
+  uint8_t xes_storage = xes_storage_t::v0();
 
   ut_ad(mutex_own(&(rseg->mutex)));
 
@@ -1797,7 +1804,7 @@ void trx_undo_mem_free(trx_undo_t *undo) /*!< in: the undo object to be freed */
 
   /** Lizard: special for txn undo */
   if (type == TRX_UNDO_TXN) {
-    xes_storage = XES_ALLOCATED_V1;
+    xes_storage = xes_storage_t::v1();
     /** Add space for txn extension and initialize the fields. */
     lizard::trx_undo_header_add_space_for_txn(
         rseg, undo_page, mtr, offset, xes_storage, &slot_addr, &prev_image);
@@ -1844,8 +1851,8 @@ trx_undo_t *trx_undo_reuse_cached(trx_t *trx, trx_rseg_t *rseg, ulint type,
                                   mtr_t *mtr) {
   trx_undo_t *undo;
   commit_mark_t prev_image = CMMT_LOST;
-  slot_addr_t slot_addr;
-  uint8 xes_storage = XES_ALLOCATED_NONE;
+  slot_addr_t slot_addr(SLOT_PTR_NULL);
+  uint8_t xes_storage = xes_storage_t::v0();
 
   ut_ad(mutex_own(&(rseg->mutex)));
 
@@ -1919,11 +1926,11 @@ trx_undo_t *trx_undo_reuse_cached(trx_t *trx, trx_rseg_t *rseg, ulint type,
     trx_undo_header_add_space_for_xid(undo_page, undo_page + offset, mtr,
                                       gtid_storage);
 
-    xes_storage = XES_ALLOCATED_V1;
+    xes_storage = xes_storage_t::v1();
     lizard::trx_undo_header_add_space_for_txn(
         rseg, undo_page, mtr, offset, xes_storage, &slot_addr, &prev_image);
     ut_ad(slot_addr.is_redo());
-    assert_commit_mark_allocated(prev_image);
+    ut_ad(prev_image.is_alloced());
   }
 
   trx_undo_mem_init_for_reuse(undo, trx_id, xid, offset, slot_addr, prev_image);
@@ -2091,7 +2098,7 @@ page_t *trx_undo_set_state_at_finish(
   ut_a(undo->id < TRX_RSEG_N_SLOTS);
 
   /** Set scn before cleanup undo */
-  assert_undo_commit_mark_initial(undo);
+  ut_ad(undo->cmmt.is_initial());
 
   undo_page = trx_undo_page_get(page_id_t(undo->space, undo->hdr_page_no),
                                 undo->page_size, mtr);
@@ -2099,7 +2106,8 @@ page_t *trx_undo_set_state_at_finish(
   seg_hdr = undo_page + TRX_UNDO_SEG_HDR;
   page_hdr = undo_page + TRX_UNDO_PAGE_HDR;
 
-  trx_undo_hdr_slot_validation(undo_page + undo->hdr_offset, mtr);
+  ut_ad(lizard::trx_undo_hdr_read_slot(undo_page + undo->hdr_offset, mtr)
+            .is_validate());
 
   free_offset = mach_read_from_2(page_hdr + TRX_UNDO_PAGE_FREE);
 
@@ -2146,7 +2154,7 @@ page_t *trx_undo_set_state_at_prepare(trx_t *trx, trx_undo_t *undo,
   offset = mach_read_from_2(seg_hdr + TRX_UNDO_LAST_LOG);
   undo_header = undo_page + offset;
 
-  trx_undo_hdr_slot_validation(undo_header, mtr);
+  ut_ad(lizard::trx_undo_hdr_read_slot(undo_header, mtr).is_validate());
 
   if (rollback) {
     ut_ad(undo->is_prepared());
@@ -2201,13 +2209,13 @@ page_t *trx_undo_set_prepared_in_tc(trx_t *trx, trx_undo_t *undo, mtr_t *mtr) {
 
   /** Write async commit information if there, including proposal info and
   branch info. */
-  lizard::trx_prepare_mark(trx, undo, undo_header, mtr);
+  lizard::trx_prepare_in_tc_mark(trx, undo, undo_header, mtr);
 
   undo->set_prepared_in_tc();
 
   mlog_write_ulint(seg_hdr + TRX_UNDO_STATE, undo->state, MLOG_2BYTES, mtr);
 
-  undo_proposal_mark_validation(undo);
+  ut_ad(undo->is_pmmt_validate());
 
   return (undo_page);
 }
@@ -2234,7 +2242,7 @@ void trx_undo_update_cleanup(trx_t *trx, trx_undo_ptr_t *undo_ptr,
 
   ut_ad(mutex_own(&(rseg->mutex)));
 
-  assert_undo_commit_mark_allocated(undo);
+  ut_ad(undo->cmmt.is_alloced());
 
   trx_purge_add_update_undo_to_history(
       trx, undo_ptr, undo_page, update_rseg_history_len, n_added_logs, mtr);
@@ -2267,7 +2275,7 @@ void trx_undo_insert_cleanup(trx_undo_ptr_t *undo_ptr, bool noredo) {
   ut_ad(undo != nullptr);
 
   /** Insert undo log is under init state forever */
-  assert_undo_commit_mark_initial(undo);
+  ut_ad(undo->cmmt.is_initial());
 
   rseg = undo_ptr->rseg;
 

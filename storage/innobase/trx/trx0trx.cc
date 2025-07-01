@@ -73,11 +73,11 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "mysql/service_thd_wait.h"
 
 #include "lizard0gcs.h"
+#include "lizard0gcs0scn.h"
 #include "lizard0gp.h"
 #include "lizard0mtr.h"
 #include "lizard0row.h"
-#include "lizard0scn.h"
-#include "lizard0tcn.h"
+#include "lizard0trx.h"
 #include "lizard0txn.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
@@ -229,8 +229,6 @@ static void trx_init(trx_t *trx) {
 
   trx->last_sql_stat_start.least_undo_no = 0;
 
-  // ut_ad(!MVCC::is_view_active(trx->read_view));
-  //
   ut_ad(!trx->vision.is_active());
 
   trx->lock.rec_cached = 0;
@@ -271,6 +269,8 @@ static void trx_init(trx_t *trx) {
   trx->xa_spec = nullptr;
 
   trx->is_rollback = false;
+
+  trx->tid_shard_no = -1;
 
   ++trx->version;
 }
@@ -313,12 +313,15 @@ struct TrxFactory {
     trx->lock.lock_heap =
         mem_heap_create(1024, UT_LOCATION_HERE, MEM_HEAP_FOR_LOCK_HEAP);
 
+    trx->ccache = ut::new_withkey<lizard::Plain_ccache>(
+        UT_NEW_THIS_FILE_PSI_KEY, lizard::thread_calc_ccache_entries());
+
     mutex_create(LATCH_ID_TRX, &trx->mutex);
     mutex_create(LATCH_ID_TRX_UNDO, &trx->undo_mutex);
 
     lock_trx_alloc_locks(trx);
 
-    lizard::alloc_commit_cleanout(trx);
+    lizard::trx_cleanout_alloc(trx);
 
     trx->min_active_tid.store(0);
   }
@@ -349,6 +352,8 @@ struct TrxFactory {
 
     ut::delete_(trx->xid);
     ut::free(trx->detailed_error);
+
+    ut::delete_(trx->ccache);
 
     mutex_free(&trx->mutex);
     mutex_free(&trx->undo_mutex);
@@ -382,7 +387,7 @@ struct TrxFactory {
 
     trx->vision.~Vision();
 
-    lizard::release_commit_cleanout(trx);
+    lizard::trx_cleanout_free(trx);
   }
 
   /** Enforce any invariants here, this is called before the transaction
@@ -422,10 +427,11 @@ struct TrxFactory {
 
     ut_ad(trx->killed_by == std::thread::id{});
 
-    assert_trx_commit_mark_initial(trx);
-    assert_txn_desc_initial(trx);
+    ut_ad(trx->txn_desc.is_whole_initial());
 
     assert_gp_state_initial(trx);
+
+    ut_ad(trx->tid_shard_no == -1);
 
     return (true);
   }
@@ -501,9 +507,7 @@ static trx_t *trx_create_low() {
   trx_t *trx = trx_pools->get();
 
   assert_trx_is_free(trx);
-
-  assert_trx_commit_mark_initial(trx);
-  assert_txn_desc_initial(trx);
+  ut_ad(trx->txn_desc.is_whole_initial());
 
   mem_heap_t *heap;
   ib_alloc_t *alloc;
@@ -716,15 +720,11 @@ inline void trx_disconnect_from_mysql(trx_t *trx, bool prepared) {
 
   UT_LIST_REMOVE(trx_sys->mysql_trx_list, trx);
 
-  //  if (trx->read_view != NULL) {
-  //    trx_sys->mvcc->view_close(trx->read_view, true);
-  //  }
-  
   if (trx->vision.is_active()) {
-    lizard::trx_vision_release(&trx->vision);
+    lizard::gcs_vision_release(&trx->vision);
   }
 
-  ut_ad(trx_sys_validate_trx_list());
+  // ut_ad(trx_sys_validate_trx_list());
 
   if (prepared) {
     ut_ad(trx_state_eq(trx, TRX_STATE_PREPARED));
@@ -741,6 +741,8 @@ inline void trx_disconnect_from_mysql(trx_t *trx, bool prepared) {
   }
 
   trx_sys_mutex_exit();
+
+  ut_ad(lizard::gcs_validate_rw_list());
 }
 
 /** Disconnect a transaction from MySQL.
@@ -889,9 +891,8 @@ static trx_t *trx_resurrect_insert(
   trx->rsegs.m_redo.insert_undo = undo;
   trx->is_recovered = true;
 
-  assert_trx_commit_mark_initial(trx);
-  assert_txn_desc_initial(trx);
-  ut_ad(slot_addr_validate(undo->slot_addr));
+  ut_ad(trx->txn_desc.is_whole_initial());
+  ut_ad(undo->slot_addr.is_validate());
 
   /* This is single-threaded startup code, we do not need the
   protection of trx->mutex or trx_sys->mutex here. */
@@ -907,7 +908,7 @@ static trx_t *trx_resurrect_insert(
       if (srv_force_recovery == 0) {
         if (!srv_rollback_prepared_trx) {
           trx->state.store(TRX_STATE_PREPARED, std::memory_order_relaxed);
-          ++trx_sys->n_prepared_trx;
+          // ++trx_sys->n_prepared_trx;
         } else {
           /* XtraBackup is asked to rollback prepared XA
           transactions */
@@ -967,13 +968,12 @@ void trx_resurrect_update_in_prepared_state(
           TRX_STATE_FORCED_ROLLBACK);
     /** Prepared trx didn't has valid scn, it will assign a new scn
         if need to commit */
-    assert_undo_commit_mark_initial(undo);
-    assert_trx_commit_mark_initial(trx);
-    assert_txn_desc_initial(trx);
+    ut_ad(undo->cmmt.is_initial());
+    ut_ad(trx->txn_desc.is_whole_initial());
 
     if (!srv_rollback_prepared_trx) {
       if (trx_state_eq(trx, TRX_STATE_NOT_STARTED)) {
-        ++trx_sys->n_prepared_trx;
+        // ++trx_sys->n_prepared_trx;
       } else {
         ut_ad(trx_state_eq(trx, TRX_STATE_PREPARED));
       }
@@ -991,10 +991,12 @@ void trx_resurrect_update_in_prepared_state(
     /** Only CACHED state here, because state PURGE undo must be added
     to history list */
     ut_ad(undo->state == TRX_UNDO_CACHED);
-    assert_undo_commit_mark_allocated(undo);
+    ut_ad(undo->cmmt.is_alloced());
+
     trx->txn_desc.cmmt = undo->cmmt;
-    assert_trx_commit_mark_allocated(trx);
-    assert_trx_undo_ptr_initial(trx);
+
+    ut_ad(trx->txn_desc.is_cmmt_alloced());
+    ut_ad(trx->txn_desc.is_slot_initial());
 
     trx->state.store(TRX_STATE_COMMITTED_IN_MEMORY, std::memory_order_relaxed);
   }
@@ -1041,9 +1043,8 @@ static void trx_resurrect_update(
   } else {
     trx->state.store(TRX_STATE_ACTIVE, std::memory_order_relaxed);
 
-    assert_undo_commit_mark_initial(undo);
-    assert_trx_commit_mark_initial(trx);
-    assert_txn_desc_initial(trx);
+    ut_ad(undo->cmmt.is_initial());
+    ut_ad(trx->txn_desc.is_whole_initial());
   }
 
   /* trx_start_low() is not called with resurrect, so need to initialize
@@ -1121,27 +1122,28 @@ static void trx_resurrect(trx_rseg_t *rseg) {
   }
 }
 
-/** Adds the transaction to trx_sys->rw_trx_list
-Requires trx_sys->mutex, unless called in the single threaded startup code.
-@param[in]  trx   The transaction assumed to not be in the rw_trx_list yet
-*/
-static inline void trx_add_to_rw_trx_list(trx_t *trx) {
-  ut_ad(srv_is_being_started || trx_sys_mutex_own());
-  ut_ad(!trx->in_rw_trx_list);
-  UT_LIST_ADD_FIRST(trx_sys->rw_trx_list, trx);
-  ut_d(trx->in_rw_trx_list = true);
-}
+///** Adds the transaction to trx_sys->rw_trx_list
+// Requires trx_sys->mutex, unless called in the single threaded startup code.
+//@param[in]  trx   The transaction assumed to not be in the rw_trx_list yet
+//*/
+// static inline void trx_add_to_rw_trx_list(trx_t *trx) {
+//   ut_ad(srv_is_being_started || trx_sys_mutex_own());
+//   ut_ad(!trx->in_rw_trx_list);
+//   UT_LIST_ADD_FIRST(trx_sys->rw_trx_list, trx);
+//   ut_d(trx->in_rw_trx_list = true);
+// }
+//
+///** Removes the transaction from trx_sys->rw_trx_list.
+// Requires trx_sys->mutex, unless called in the single threaded startup code.
+//@param[in]  trx   The transaction assumed to be in the rw_trx_list
+//*/
+// static inline void trx_remove_from_rw_trx_list(trx_t *trx) {
+//   ut_ad(srv_is_being_started || trx_sys_mutex_own());
+//   ut_ad(trx->in_rw_trx_list);
+//   UT_LIST_REMOVE(trx_sys->rw_trx_list, trx);
+//   ut_d(trx->in_rw_trx_list = false);
+// }
 
-/** Removes the transaction from trx_sys->rw_trx_list.
-Requires trx_sys->mutex, unless called in the single threaded startup code.
-@param[in]  trx   The transaction assumed to be in the rw_trx_list
-*/
-static inline void trx_remove_from_rw_trx_list(trx_t *trx) {
-  ut_ad(srv_is_being_started || trx_sys_mutex_own());
-  ut_ad(trx->in_rw_trx_list);
-  UT_LIST_REMOVE(trx_sys->rw_trx_list, trx);
-  ut_d(trx->in_rw_trx_list = false);
-}
 /** Creates trx objects for transactions and initializes the trx list of
  trx_sys at database start. Rollback segments and undo log lists must
  already exist when this function is called, because the lists of
@@ -1151,6 +1153,10 @@ void trx_lists_init_at_db_start(void) {
   ut_a(srv_is_being_started);
 
   if (srv_apply_log_only) {
+    /** gcs_resurrect_trxs() is skipped */
+    /** Push up min safe scn */
+    lizard::gcs->scn.start_active_scn();
+    lizard::gcs->tid.start_active_tid();
     return;
   }
 
@@ -1189,26 +1195,29 @@ void trx_lists_init_at_db_start(void) {
 
   undo::spaces->s_unlock();
 
-  ut::vector<trx_t *> trxs;
-  for (auto &shard : trx_sys->shards) {
-    shard.active_rw_trxs.latch_and_execute(
-        [&](const Trx_by_id_with_min &trx_by_id_with_min) {
-          for (const auto &trx_track : trx_by_id_with_min.by_id()) {
-            trxs.emplace_back(trx_track.second);
-          }
-        },
-        UT_LOCATION_HERE);
-  }
-  std::sort(trxs.begin(), trxs.end(),
-            [&](trx_t *a, trx_t *b) { return a->id < b->id; });
+  //  ut::vector<trx_t *> trxs;
+  //  for (auto &shard : trx_sys->shards) {
+  //    shard.active_rw_trxs.latch_and_execute(
+  //        [&](const Trx_by_id_with_min &trx_by_id_with_min) {
+  //          for (const auto &trx_track : trx_by_id_with_min.by_id()) {
+  //            trxs.emplace_back(trx_track.second);
+  //          }
+  //        },
+  //        UT_LOCATION_HERE);
+  //  }
+  //  std::sort(trxs.begin(), trxs.end(),
+  //            [&](trx_t *a, trx_t *b) { return a->id < b->id; });
+  //
+  //  for (trx_t *trx : trxs) {
+  //    // if (trx->state.load(std::memory_order_relaxed) == TRX_STATE_ACTIVE ||
+  //    //     trx->state.load(std::memory_order_relaxed) == TRX_STATE_PREPARED)
+  //    {
+  //    //   trx_sys->rw_trx_ids.push_back(trx->id);
+  //    // }
+  //    trx_add_to_rw_trx_list(trx);
+  //  }
 
-  for (trx_t *trx : trxs) {
-    // if (trx->state.load(std::memory_order_relaxed) == TRX_STATE_ACTIVE ||
-    //     trx->state.load(std::memory_order_relaxed) == TRX_STATE_PREPARED) {
-    //   trx_sys->rw_trx_ids.push_back(trx->id);
-    // }
-    trx_add_to_rw_trx_list(trx);
-  }
+  lizard::gcs_resurrect_trxs();
 }
 
 /** Get next redo rollback segment in round-robin fashion.
@@ -1388,13 +1397,11 @@ void trx_assign_rseg_temp(trx_t *trx) {
       srv_read_only_mode ? nullptr : get_next_temp_rseg();
 
   if (trx->id == 0) {
-    trx_sys_mutex_enter();
+    // trx_sys_mutex_enter();
+    // trx->id = trx_sys_allocate_trx_id();
+    // trx_sys_mutex_exit();
 
-    trx->id = trx_sys_allocate_trx_id();
-
-    // trx_sys->rw_trx_ids.push_back(trx->id);
-
-    trx_sys_mutex_exit();
+    trx->id = lizard::gcs_new_tid();
 
     trx_sys_rw_trx_add(trx);
   }
@@ -1502,22 +1509,28 @@ static void trx_start_low(
     updates a temporary table */
     DEBUG_SYNC_C("trx_sys_before_assign_id");
 
-    trx_sys_mutex_enter();
+    //  trx_sys_mutex_enter();
 
-    trx->id = trx_sys_allocate_trx_id();
+    //  trx->id = trx_sys_allocate_trx_id();
 
-    // trx_sys->rw_trx_ids.push_back(trx->id);
+    //  ut_ad(trx->rsegs.m_redo.rseg != nullptr || srv_read_only_mode ||
+    //        srv_force_recovery >= SRV_FORCE_NO_TRX_UNDO);
 
-    ut_ad(trx->rsegs.m_redo.rseg != nullptr || srv_read_only_mode ||
-          srv_force_recovery >= SRV_FORCE_NO_TRX_UNDO);
+    //  trx_add_to_rw_trx_list(trx);
 
-    trx_add_to_rw_trx_list(trx);
+    //  trx->state.store(TRX_STATE_ACTIVE, std::memory_order_relaxed);
 
-    trx->state.store(TRX_STATE_ACTIVE, std::memory_order_relaxed);
+    //  ut_ad(trx_sys_validate_trx_list());
 
-    ut_ad(trx_sys_validate_trx_list());
+    //  trx_sys_mutex_exit();
 
-    trx_sys_mutex_exit();
+    lizard::gcs_new_tid(trx, [](trx_t *trx) -> bool {
+      ut_ad(trx->rsegs.m_redo.rseg != nullptr || srv_read_only_mode ||
+            srv_force_recovery >= SRV_FORCE_NO_TRX_UNDO);
+
+      trx->state.store(TRX_STATE_ACTIVE, std::memory_order_relaxed);
+      return false;
+    });
 
     trx_sys_rw_trx_add(trx);
 
@@ -1531,17 +1544,16 @@ static void trx_start_low(
       to write to the temporary table. */
 
       if (read_write) {
-        trx_sys_mutex_enter();
+        // trx_sys_mutex_enter();
 
         ut_ad(!srv_read_only_mode);
 
         trx->state.store(TRX_STATE_ACTIVE, std::memory_order_relaxed);
 
-        trx->id = trx_sys_allocate_trx_id();
+        trx->id = lizard::gcs_new_tid();
 
-        // trx_sys->rw_trx_ids.push_back(trx->id);
-
-        trx_sys_mutex_exit();
+        // trx->id = trx_sys_allocate_trx_id();
+        // trx_sys_mutex_exit();
 
         trx_sys_rw_trx_add(trx);
 
@@ -1607,13 +1619,14 @@ static bool trx_write_serialisation_history(
     /** Always has txn undo log segment */
     ut_ad(lizard::trx_is_txn_rseg_assigned(trx) &&
           lizard::trx_is_txn_rseg_updated(trx));
-    assert_commit_mark_initial(trx->rsegs.m_redo.insert_undo->prev_image);
+    ut_ad(trx->rsegs.m_redo.insert_undo->prev_image.is_initial());
 
     trx_undo_set_state_at_finish(trx->rsegs.m_redo.insert_undo, mtr);
   }
 
   if (trx->rsegs.m_noredo.insert_undo != nullptr) {
-    assert_commit_mark_initial(trx->rsegs.m_noredo.insert_undo->prev_image);
+    ut_ad(trx->rsegs.m_noredo.insert_undo->prev_image.is_initial());
+
     trx_undo_set_state_at_finish(trx->rsegs.m_noredo.insert_undo, &temp_mtr);
   }
 
@@ -1657,7 +1670,7 @@ static bool trx_write_serialisation_history(
     if (trx->rsegs.m_txn.txn_undo != nullptr) {
       page_t *undo_hdr_page;
       trx_undo_t *txn_undo = trx->rsegs.m_txn.txn_undo;
-      assert_commit_mark_allocated(txn_undo->prev_image);
+      ut_ad(txn_undo->prev_image.is_alloced());
 
       auto undo_ptr = &trx->rsegs.m_txn;
       undo_hdr_page =
@@ -1687,8 +1700,7 @@ static bool trx_write_serialisation_history(
     if (trx->rsegs.m_redo.update_undo != nullptr) {
       page_t *undo_hdr_page;
       trx_undo_t *update_undo = trx->rsegs.m_redo.update_undo;
-
-      assert_commit_mark_initial(update_undo->prev_image);
+      ut_ad(update_undo->prev_image.is_initial());
 
       undo_hdr_page =
           trx_undo_set_state_at_finish(trx->rsegs.m_redo.update_undo, mtr);
@@ -1704,7 +1716,7 @@ static bool trx_write_serialisation_history(
       trx_undo_gtid_set(trx, undo_ptr->update_undo, false);
 
       /** Always has txn undo log for transaction */
-      ut_ad(lizard::commit_mark_state(cmmt) == SCN_STATE_ALLOCATED);
+      ut_ad(cmmt.is_alloced());
       lizard::trx_commit_mark(trx, &cmmt, update_undo, undo_hdr_page,
                              update_undo->hdr_offset, &serialised, mtr);
 
@@ -1717,8 +1729,7 @@ static bool trx_write_serialisation_history(
     if (trx->rsegs.m_noredo.update_undo != nullptr) {
       page_t *undo_hdr_page;
       trx_undo_t *update_undo = trx->rsegs.m_noredo.update_undo;
-
-      assert_commit_mark_initial(update_undo->prev_image);
+      ut_ad(update_undo->prev_image.is_initial());
 
       undo_hdr_page = trx_undo_set_state_at_finish(
           trx->rsegs.m_noredo.update_undo, &temp_mtr);
@@ -1726,7 +1737,7 @@ static bool trx_write_serialisation_history(
       ulint n_added_logs =
           (redo_rseg_undo_ptr != nullptr) ? 2 + txn_rseg_len : 1 + txn_rseg_len;
 
-      if (lizard::commit_mark_state(cmmt) == SCN_STATE_ALLOCATED) {
+      if (cmmt.is_alloced()) {
         /** Use already SCN */
         lizard::trx_commit_mark(trx, &cmmt, update_undo, undo_hdr_page,
                                update_undo->hdr_offset, &serialised, &temp_mtr);
@@ -1928,14 +1939,7 @@ also released by this call as trx is removed from rw_trx_list.
 @param[in]      trx             Transaction to erase, must have an ID > 0 */
 static void trx_erase_lists(trx_t *trx) {
   ut_ad(trx->id > 0);
-  ut_ad(trx_sys_mutex_own());
 
-  // trx_ids_t::iterator it = std::lower_bound(trx_sys->rw_trx_ids.begin(),
-  //                                           trx_sys->rw_trx_ids.end(), trx->id);
-
-  // ut_ad(*it == trx->id);
-  // trx_sys->rw_trx_ids.erase(it);
-  //
   assert_trx_in_recovery(trx);
 
   /**
@@ -1948,13 +1952,7 @@ static void trx_erase_lists(trx_t *trx) {
       (trx->rsegs.m_redo.rseg == nullptr && trx->rsegs.m_txn.rseg == nullptr)) {
     ut_ad(!trx->in_rw_trx_list);
   } else {
-    trx_remove_from_rw_trx_list(trx);
-    ut_ad(trx_sys_validate_trx_list());
-
-    // if (trx->read_view != nullptr) {
-    //   trx_sys->mvcc->view_close(trx->read_view, true);
-    // }
-    lizard::gcs_mod_min_active_tid(trx);
+    lizard::gcs_erase_tid(trx);
   }
 
   DEBUG_SYNC_C("after_trx_erase_lists");
@@ -1964,9 +1962,6 @@ static void trx_release_impl_and_expl_locks(trx_t *trx, bool serialised) {
   check_trx_state(trx);
   ut_ad(trx_state_eq(trx, TRX_STATE_ACTIVE) ||
         trx_state_eq(trx, TRX_STATE_PREPARED));
-
-  bool trx_sys_latch_is_needed =
-      (trx->id > 0) || trx_state_eq(trx, TRX_STATE_PREPARED);
 
   /* Check and get GTID to be persisted. Do it outside mutex. It must be done
   before trx->state is changed to TRX_STATE_COMMITTED_IN_MEMORY, because the
@@ -1979,24 +1974,11 @@ static void trx_release_impl_and_expl_locks(trx_t *trx, bool serialised) {
     gtid_persistor.get_gtid_info(trx, gtid_desc);
   }
 
-  if (trx_sys_latch_is_needed) {
-    trx_sys_mutex_enter();
-  }
-
   if (trx->id > 0) {
     /* For consistent snapshot, we need to remove current
     transaction from running transaction id list for mvcc
     before doing commit and releasing locks. */
     trx_erase_lists(trx);
-  }
-
-  if (trx_state_eq(trx, TRX_STATE_PREPARED)) {
-    ut_a(trx_sys->n_prepared_trx > 0);
-    --trx_sys->n_prepared_trx;
-  }
-
-  if (trx_sys_latch_is_needed) {
-    trx_sys_mutex_exit();
   }
 
   auto state_transition = [&]() {
@@ -2057,8 +2039,6 @@ static void trx_release_impl_and_expl_locks(trx_t *trx, bool serialised) {
       gtid_persistor.add(gtid_desc);
     }
 
-    // trx_erase_from_serialisation_list_low(trx);
-
     trx_sys_gtids_mem_mutex_exit();
 
 #ifdef UNIV_DEBUG
@@ -2067,7 +2047,7 @@ static void trx_release_impl_and_expl_locks(trx_t *trx, bool serialised) {
     trx->rsegs.m_txn.rseg->unlatch();
 #endif /* UNIV_DEBUG */
 
-    lizard::gcs_erase_lists(trx);
+    lizard::gcs_erase_scn(trx);
   }
 
   lock_trx_release_locks(trx);
@@ -2119,12 +2099,8 @@ written */
 
     ut_ad(trx_state_eq(trx, TRX_STATE_ACTIVE));
 
-    // if (trx->read_view != nullptr) {
-    //   trx_sys->mvcc->view_close(trx->read_view, false);
-    // }
-
     if (trx->vision.is_active()) {
-      lizard::trx_vision_release(&trx->vision);
+      lizard::gcs_vision_release(&trx->vision);
     }
 
     MONITOR_INC(MONITOR_TRX_NL_RO_COMMIT);
@@ -2139,6 +2115,7 @@ written */
     assert_trx_in_recovery(trx);
 
     lizard::cleanout_after_commit(trx, serialised);
+
     trx_release_impl_and_expl_locks(trx, serialised);
 
     /* Removed the transaction from the list of active transactions.
@@ -2150,16 +2127,13 @@ written */
     if (trx->read_only || (trx->rsegs.m_redo.rseg == nullptr &&
                            trx->rsegs.m_txn.rseg == nullptr)) {
       MONITOR_INC(MONITOR_TRX_RO_COMMIT);
-      // if (trx->read_view != nullptr) {
-      //   trx_sys->mvcc->view_close(trx->read_view, false);
-      // }
     } else {
       ut_ad(trx->id > 0);
       MONITOR_INC(MONITOR_TRX_RW_COMMIT);
     }
 
     if (trx->vision.is_active()) {
-      lizard::trx_vision_release(&trx->vision);
+      lizard::gcs_vision_release(&trx->vision);
     }
   }
 
@@ -2239,7 +2213,6 @@ written */
     ut_ad(rseg->trx_ref_count > 0);
 
     rseg->trx_ref_count--;
-
     trx->rsegs.m_txn.rseg = nullptr;
   }
 
@@ -2443,14 +2416,17 @@ void trx_cleanup_at_db_startup(trx_t *trx) /*!< in: transaction */
   trx->undo_rseg_space = 0;
   trx->last_sql_stat_start.least_undo_no = 0;
 
-  trx_sys_mutex_enter();
+  // trx_sys_mutex_enter();
+
+  // ut_a(!trx->read_only);
+  // trx_remove_from_rw_trx_list(trx);
+
+  // lizard::gcs_mod_min_active_tid(trx);
+
+  // trx_sys_mutex_exit();
 
   ut_a(!trx->read_only);
-  trx_remove_from_rw_trx_list(trx);
-
-  lizard::gcs_mod_min_active_tid(trx);
-
-  trx_sys_mutex_exit();
+  lizard::gcs_erase_tid(trx);
 
   /* Change the transaction state without mutex protection, now
   that it no longer is in the trx_list. Recovered transactions
@@ -2475,19 +2451,11 @@ lizard::Vision *trx_assign_read_view(
   ut_ad(trx_can_be_handled_by_current_thread_or_is_hp_victim(trx));
   ut_ad(trx->state.load(std::memory_order_relaxed) == TRX_STATE_ACTIVE);
 
-  // if (srv_read_only_mode) {
-  //   ut_ad(trx->read_view == nullptr);
-  //   return (nullptr);
-
-  // } else if (!MVCC::is_view_active(trx->read_view)) {
-  //   trx_sys->mvcc->view_open(trx->read_view, trx);
-  // }
-
   if (srv_read_only_mode) {
     ut_ad(!trx->vision.is_active());
     return (nullptr);
   } else if (!trx->vision.is_active()) {
-    lizard::trx_vision_open(trx);
+    lizard::gcs_vision_open(trx);
   }
 
   /* NOTES: This may result in performance degradation. */
@@ -3239,10 +3207,14 @@ static void trx_prepare(trx_t *trx) {
 
   ut_a(trx->state.load(std::memory_order_relaxed) == TRX_STATE_ACTIVE);
 
-  trx_sys_mutex_enter();
+  // trx_sys_mutex_enter();
+  // trx->state.store(TRX_STATE_PREPARED, std::memory_order_relaxed);
+  // trx_sys->n_prepared_trx++;
+  // trx_sys_mutex_exit();
+
+  trx_mutex_enter(trx);
   trx->state.store(TRX_STATE_PREPARED, std::memory_order_relaxed);
-  trx_sys->n_prepared_trx++;
-  trx_sys_mutex_exit();
+  trx_mutex_exit(trx);
 
   /* close xa group for extern Xa transaction. */
   if (!trx->xa_desc.is_group_null()) {
@@ -3461,18 +3433,52 @@ int trx_recover_for_mysql(
   /* We should set those transactions which are in the prepared state
   to the xid_list */
 
-  trx_sys_mutex_enter();
+  //  trx_sys_mutex_enter();
+  //
+  //  for (const trx_t *trx : trx_sys->rw_trx_list) {
+  //    assert_trx_in_rw_list(trx);
+  //
+  //    /* The state of a read-write transaction cannot change
+  //    from or to NOT_STARTED while we are holding the
+  //    trx_sys->mutex. It may change to PREPARED, but not if
+  //    trx->is_recovered. */
+  //    if (trx_state_eq(trx, TRX_STATE_PREPARED)) {
+  //      if (get_info_about_prepared_transaction(&txn_list[count], trx,
+  //      mem_root))
+  //        break;
+  //
+  //      if (count == 0) {
+  //        ib::info(ER_IB_MSG_1207) << "Starting recovery for"
+  //                                    " XA transactions...";
+  //      }
+  //
+  //      ib::info(ER_IB_MSG_1208) << "Transaction " <<
+  //      trx_get_id_for_print(trx)
+  //                               << " in prepared state after recovery"
+  //                               << ", XID " << trx_get_xid_for_print(trx);
+  //
+  //      ib::info(ER_IB_MSG_1209)
+  //          << "Transaction contains changes to " << trx->undo_no << " rows";
+  //
+  //      count++;
+  //
+  //      if (count == len) {
+  //        break;
+  //      }
+  //    }
+  //  }
+  //
+  //  trx_sys_mutex_exit();
 
-  for (const trx_t *trx : trx_sys->rw_trx_list) {
-    assert_trx_in_rw_list(trx);
-
+  lizard::gcs_iterate_rw_trx([&txn_list, &len, &count,
+                              &mem_root](trx_t *trx) -> bool {
     /* The state of a read-write transaction cannot change
     from or to NOT_STARTED while we are holding the
     trx_sys->mutex. It may change to PREPARED, but not if
     trx->is_recovered. */
     if (trx_state_eq(trx, TRX_STATE_PREPARED)) {
       if (get_info_about_prepared_transaction(&txn_list[count], trx, mem_root))
-        break;
+        return true;
 
       if (count == 0) {
         ib::info(ER_IB_MSG_1207) << "Starting recovery for"
@@ -3487,13 +3493,12 @@ int trx_recover_for_mysql(
 
       count++;
 
-      if (count == len) {
-        break;
-      }
+      if (count == len)
+        return true;
     }
-  }
 
-  trx_sys_mutex_exit();
+    return false;
+  });
 
   if (count > 0) {
     ib::info(ER_IB_MSG_1210) << count
@@ -3508,15 +3513,31 @@ int trx_recover_tc_for_mysql(Xa_state_list &xa_list) {
   /* We should set those transactions which are in the prepared state
   to the xid_list */
 
-  trx_sys_mutex_enter();
+  // trx_sys_mutex_enter();
 
-  for (trx_t *trx : trx_sys->rw_trx_list) {
-    assert_trx_in_rw_list(trx);
+  //  for (trx_t *trx : trx_sys->rw_trx_list) {
+  //    assert_trx_in_rw_list(trx);
+  //
+  //    /* The state of a read-write transaction cannot change
+  //    from or to NOT_STARTED while we are holding the
+  //    trx_sys->mutex. It may change to PREPARED, but not if
+  //    trx->is_recovered. */
+  //    if (trx_state_eq(trx, TRX_STATE_PREPARED)) {
+  //      if (trx_is_prepared_in_tc(trx)) {
+  //        /* We found the transaction in 2nd phase of prepare, add to XA
+  //           transaction state list as PREPARED_IN_TC */
+  //        xa_list.add(*trx->xid, enum_ha_recover_xa_state::PREPARED_IN_TC);
+  //      } else {
+  //        /* Otherwise, just add as PREPARED_IN_SE */
+  //        xa_list.add(*trx->xid, enum_ha_recover_xa_state::PREPARED_IN_SE);
+  //      }
+  //    }
+  //  }
+  //
 
-    /* The state of a read-write transaction cannot change
-    from or to NOT_STARTED while we are holding the
-    trx_sys->mutex. It may change to PREPARED, but not if
-    trx->is_recovered. */
+  //  trx_sys_mutex_exit();
+
+  lizard::gcs_iterate_rw_trx([&xa_list](trx_t *trx) -> bool {
     if (trx_state_eq(trx, TRX_STATE_PREPARED)) {
       if (trx_is_prepared_in_tc(trx)) {
         /* We found the transaction in 2nd phase of prepare, add to XA
@@ -3527,9 +3548,9 @@ int trx_recover_tc_for_mysql(Xa_state_list &xa_list) {
         xa_list.add(*trx->xid, enum_ha_recover_xa_state::PREPARED_IN_SE);
       }
     }
-  }
 
-  trx_sys_mutex_exit();
+    return false;
+  });
 
   return 0;
 }
@@ -3544,25 +3565,46 @@ int trx_recover_tc_for_mysql(Xa_state_list &xa_list) {
 {
   ut_ad(trx_sys_mutex_own());
 
-  for (auto trx : trx_sys->rw_trx_list) {
-    assert_trx_in_rw_list(trx);
-
-    /* Most of the time server layer takes care of synchronizing access to a XID
-    from several connections, but when disconnecting there is a short period in
-    which server allows a new connection to pick up XID still processed by old
-    connection at InnoDB layer. To synchronize with trx_disconnect_from_mysql(),
-    we use trx->mysql_thd under protection of trx_sys->mutex. */
-
+  //  for (auto trx : trx_sys->rw_trx_list) {
+  //    assert_trx_in_rw_list(trx);
+  //
+  //    /* Most of the time server layer takes care of synchronizing access to a
+  //    XID from several connections, but when disconnecting there is a short
+  //    period in which server allows a new connection to pick up XID still
+  //    processed by old connection at InnoDB layer. To synchronize with
+  //    trx_disconnect_from_mysql(), we use trx->mysql_thd under protection of
+  //    trx_sys->mutex. */
+  //
+  //    if (trx->mysql_thd == nullptr && trx_state_eq(trx, TRX_STATE_PREPARED)
+  //    &&
+  //        xid->eq(trx->xid)) {
+  //      /* Invalidate the XID, so that subsequent calls
+  //      will not find it. */
+  //      trx->xid->reset();
+  //      return trx;
+  //    }
+  //  }
+  //
+  trx_t *rw_trx = nullptr;
+  lizard::gcs_iterate_rw_trx([&xid, &rw_trx](trx_t *trx) -> bool {
+    /* Most of the time server layer takes care of synchronizing access to
+    a XID from several connections, but when disconnecting there is a
+    short period in which server allows a new connection to pick up XID
+    still processed by old connection at InnoDB layer. To synchronize with
+    trx_disconnect_from_mysql(), we use trx->mysql_thd under protection of
+    trx_sys->mutex. */
     if (trx->mysql_thd == nullptr && trx_state_eq(trx, TRX_STATE_PREPARED) &&
         xid->eq(trx->xid)) {
       /* Invalidate the XID, so that subsequent calls
       will not find it. */
       trx->xid->reset();
-      return trx;
+      rw_trx = trx;
+      return true;
     }
-  }
+    return false;
+  });
 
-  return nullptr;
+  return rw_trx;
 }
 
 trx_t *trx_get_trx_by_xid(const XID *xid) {
@@ -3701,24 +3743,21 @@ void trx_set_rw_mode(trx_t *trx) /*!< in/out: transaction that is RW */
 
   DEBUG_SYNC_C("trx_sys_before_assign_id");
 
-  trx_sys_mutex_enter();
-
   ut_ad(trx->id == 0);
-  trx->id = trx_sys_allocate_trx_id();
 
-  // trx_sys->rw_trx_ids.push_back(trx->id);
+  // trx_sys_mutex_enter();
+  // trx->id = trx_sys_allocate_trx_id();
+  // trx_add_to_rw_trx_list(trx);
+  // trx_sys_mutex_exit();
 
-  /* So that we can see our own changes. */
-  // if (MVCC::is_view_active(trx->read_view)) {
-  //  MVCC::set_view_creator_trx_id(trx->read_view, trx->id);
-  // }
+  lizard::gcs_new_tid(trx, [](trx_t *trx) -> bool {
+    ut_ad(trx->id != 0);
+    return false;
+  });
 
   if (trx->vision.is_active()) {
     trx->vision.set_vision_creator_trx_id(trx->id);
   }
-  trx_add_to_rw_trx_list(trx);
-
-  trx_sys_mutex_exit();
 
   trx_sys_rw_trx_add(trx);
 

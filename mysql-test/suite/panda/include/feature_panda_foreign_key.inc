@@ -797,6 +797,11 @@ begin;
 insert into child values (10, 1);
 
 connection con1;
+--disable_query_log
+--disable_result_log
+select sleep(1);
+--enable_query_log
+--enable_result_log
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 commit;
 

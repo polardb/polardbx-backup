@@ -29,6 +29,7 @@
 
 #include "sql/mysqld.h"
 #include "sql/protocol.h"
+#include "sql/tztime.h"
 
 #include "komodo0service.h"
 
@@ -81,28 +82,28 @@ void Sql_cmd_trunc_status::send_result(THD *thd, bool error) {
     ulonglong start_utime = my_micro_time();
 
     protocol->store_longlong(
-        undo.oldest_history_utc > 0
-            ? (start_utime - undo.oldest_history_utc) / 1000000
+        undo.oldest_history_cn.us > 0
+            ? (start_utime - undo.oldest_history_cn.us) / 1000000
             : 0,
         true);
     protocol->store_longlong(
-        undo.oldest_secondary_utc > 0
-            ? (start_utime - undo.oldest_secondary_utc) / 1000000
+        undo.oldest_secondary_cn.us > 0
+            ? (start_utime - undo.oldest_secondary_cn.us) / 1000000
             : 0,
         true);
 
     protocol->store_longlong(
-        undo.oldest_history_scn == SCN_NULL ? 0 : undo.oldest_history_scn,
+        undo.oldest_history_cn.scn == SCN_NULL ? 0 : undo.oldest_history_cn.scn,
         true);
     protocol->store_longlong(
-        undo.oldest_secondary_scn == SCN_NULL ? 0 : undo.oldest_secondary_scn,
+        undo.oldest_secondary_cn.scn == SCN_NULL ? 0 : undo.oldest_secondary_cn.scn,
         true);
 
     protocol->store_longlong(
-        undo.oldest_history_gcn == GCN_NULL ? 0 : undo.oldest_history_gcn,
+        undo.oldest_history_cn.gcn == GCN_NULL ? 0 : undo.oldest_history_cn.gcn,
         true);
     protocol->store_longlong(
-        undo.oldest_secondary_gcn == GCN_NULL ? 0 : undo.oldest_secondary_gcn,
+        undo.oldest_secondary_cn.gcn == GCN_NULL ? 0 : undo.oldest_secondary_cn.gcn,
         true);
 
     if (protocol->end_row()) return;
@@ -139,14 +140,25 @@ void Sql_cmd_purge_status::send_result(THD *thd, bool error) {
 
   if (m_proc->send_result_metadata(thd)) return;
 
+    MYSQL_TIME t;
+
     protocol->start_row();
     protocol->store_longlong(status.history_length, true);
-    protocol->store_longlong(status.current_scn, true);
-    protocol->store_longlong(status.current_gcn, true);
-    protocol->store_longlong(status.purged_scn, true);
-    protocol->store_longlong(status.purged_gcn, true);
-    protocol->store_longlong(status.erased_scn, true);
-    protocol->store_longlong(status.erased_gcn, true);
+    protocol->store_longlong(status.current_cn.scn, true);
+    protocol->store_longlong(status.current_cn.gcn, true);
+
+    // purged
+    protocol->store_longlong(status.purged_cn.scn, true);
+    thd->variables.time_zone->gmt_sec_to_TIME(&t,
+                                              status.purged_cn.us / 1000000);
+    protocol->store_datetime(t, 0);
+    protocol->store_longlong(status.purged_cn.gcn, true);
+
+    // erased
+    protocol->store_longlong(status.erased_cn.scn, true);
+    thd->variables.time_zone->gmt_sec_to_TIME(&t, status.erased_cn.us / 1000000);
+    protocol->store_datetime(t, 0);
+    protocol->store_longlong(status.erased_cn.gcn, true);
 
     if (protocol->end_row()) return;
 

@@ -36,7 +36,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0dict.h"
 #include "lizard0mon.h"
 #include "lizard0page.h"
-#include "lizard0tcn.h"
 #include "lizard0txn0rec.h"
 #include "lizard0undo.h"
 
@@ -163,7 +162,7 @@ void row_upd_rec_txn_fields(rec_t *rec, page_zip_des_t *page_zip,
     txn_desc = &txn_sys_t::instance()->txn_desc_temp;
   } else {
     txn_desc = txn;
-    assert_undo_ptr_allocated(txn_desc->undo_ptr);
+    ut_ad(txn_desc->is_slot_alloced());
   }
 
   switch (layout) {
@@ -350,8 +349,9 @@ void row_log_entry_update_txn_field(dtuple_t *entry, const dict_index_t *index,
   ut_ad(entry && index);
   ut_ad(lizard::dict_index_is_panda(index));
   ut_ad(!index->table->is_temporary());
+  ut_ad(trx->txn_desc.is_slot_alloced());
+  ut_ad(trx->txn_desc.is_cmmt_initial());
 
-  assert_txn_desc_allocated(trx);
   txn_desc = &trx->txn_desc;
 
   /** 1. Populate SCN */

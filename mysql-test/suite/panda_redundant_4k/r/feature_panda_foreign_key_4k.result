@@ -25,8 +25,8 @@ begin;
 insert into child values (20, 2);
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	id	S,REC_NOT_GAP	2, 2	GRANTED
 commit;
 ###############################
@@ -60,10 +60,10 @@ insert into child values (20, 2);
 ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
-parent	id	S	2, 2	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	id	S,GAP	3, 3	GRANTED
+parent	id	S	2, 2	GRANTED
 child	PRIMARY	X	supremum pseudo-record	GRANTED
 commit;
 set global innodb_undo_retention = default;
@@ -96,8 +96,8 @@ insert into child values (40, 4);
 ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	id	S,GAP	5, 5	GRANTED
 child	PRIMARY	X	supremum pseudo-record	GRANTED
 commit;
@@ -129,8 +129,8 @@ begin;
 insert into child values (20, 2);
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	id	S,REC_NOT_GAP	2, 2	GRANTED
 commit;
 ###############################
@@ -164,8 +164,8 @@ insert into child values (20, 2);
 ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	id	S,REC_NOT_GAP	2, 2	GRANTED
 commit;
 set global innodb_undo_retention = default;
@@ -198,8 +198,8 @@ insert into child values (40, 4);
 ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE CASCADE)
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 commit;
 ###############################
 # DELETE
@@ -236,8 +236,8 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
 commit;
 ###############################
@@ -273,10 +273,10 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
-child	par_ind	S	2, 20	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 child	par_ind	S,GAP	3, 30	GRANTED
+child	par_ind	S	2, 20	GRANTED
 commit;
 set global innodb_undo_retention = default;
 ###############################
@@ -311,9 +311,9 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	3, 3	GRANTED
-parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
 child	par_ind	S,GAP	5, 50	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
+parent	id	X,REC_NOT_GAP	3, 3	GRANTED
 commit;
 ###############################
 # RC + delete + cmp=0 + non-del-mark
@@ -347,8 +347,8 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
 commit;
 ###############################
@@ -384,9 +384,9 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	2, 2	GRANTED
-parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
 child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 commit;
 set global innodb_undo_retention = default;
 ###############################
@@ -498,8 +498,8 @@ child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
 parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
-child	par_ind	S	2, 20	GRANTED
 child	par_ind	S,GAP	3, 30	GRANTED
+child	par_ind	S	2, 20	GRANTED
 commit;
 set global innodb_undo_retention = default;
 ###############################
@@ -535,8 +535,8 @@ OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
 parent	id	X,REC_NOT_GAP	3, 3	GRANTED
-parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
 child	par_ind	S,GAP	5, 50	GRANTED
+parent	PRIMARY	X,REC_NOT_GAP	3	GRANTED
 commit;
 ###############################
 # RC + update + cmp=0 + non-del-mark
@@ -570,8 +570,8 @@ select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performan
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
-parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	2	GRANTED
+parent	id	X,REC_NOT_GAP	2, 2	GRANTED
 child	par_ind	S,REC_NOT_GAP	2, 20	GRANTED
 commit;
 ###############################
@@ -680,8 +680,12 @@ insert into child values (10, 1);
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
 child	NULL	IS	NULL	GRANTED
+child	NULL	IX	NULL	GRANTED
 parent	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	1	GRANTED
+parent	id	X,REC_NOT_GAP	1, 1	GRANTED
+parent	id	S	1, 1	WAITING
 commit;
 ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`))
 commit;
@@ -712,11 +716,11 @@ begin;
 insert into child values (10, 1);
 select OBJECT_NAME, index_name, lock_mode, lock_data, lock_status from performance_schema.data_locks where OBJECT_NAME = 'parent' or OBJECT_NAME = 'child';
 OBJECT_NAME	index_name	lock_mode	lock_data	lock_status
-parent	NULL	IS	NULL	GRANTED
 child	NULL	IX	NULL	GRANTED
-parent	id	S,REC_NOT_GAP	1, 1	GRANTED
 parent	NULL	IX	NULL	GRANTED
+parent	NULL	IS	NULL	GRANTED
 parent	PRIMARY	X,REC_NOT_GAP	1	GRANTED
+parent	id	S,REC_NOT_GAP	1, 1	GRANTED
 commit;
 commit;
 DROP TABLE IF EXISTS child;

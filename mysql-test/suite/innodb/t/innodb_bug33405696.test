@@ -73,7 +73,8 @@ FROM performance_schema.data_locks WHERE LOCK_TYPE='RECORD';
 --echo # physically removed, and the X,REC_NOT_GAP on it gets
 --echo # converted/inherited into a lock on the gap before "next record".
 SET GLOBAL innodb_purge_run_now=ON;
---sleep 1
+--source include/wait_innodb_all_purged.inc
+
 --echo # However, 766000 was the largest on its page, so the "next record" is
 --echo # the imaginary "supremum pseudo-record", and indeed we
 --echo # expect to see a lock on this "supremum pseudo-record" (P_S displays

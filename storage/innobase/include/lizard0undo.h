@@ -38,9 +38,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0undo.h"
 #include "clone0repl.h"
 
+#include "lizard0cmmt0types.h"
 #include "lizard0dbg.h"
 #include "lizard0erase0types.h"
-#include "lizard0scn.h"
 #include "lizard0undo0rec0types.h"
 #include "lizard0undo0types.h"
 #include "lizard0ut.h"
@@ -171,38 +171,6 @@ static_assert(TXN_UNDO_LOG_EXT_HDR_SIZE == 275,
 /* 2PC Purge done state */
 #define TXN_UNDO_LOG_ERASED 4
 
-/*****************************************
- *        TXN_UNDO_LOG_EXT_STORAGE           *
- *****************************************/
-/** Empty TXN_UNDO_LOG_EXT_STORAGE */
-#define XES_ALLOCATED_NONE 0x00
-
-/** bit_0: TXN have TXN_UNDO_LOG_XES_TAGS. */
-#define XES_ALLOCATED_TAGS 0x01
-/** bit_1: Prepare info of async commit transaction. */
-#define XES_ALLOCATED_AC_PREPARE 0x02
-/** bit_2: Commit info of async commit transaction. */
-#define XES_ALLOCATED_AC_COMMIT 0x04
-
-/** Initial value of TXN_UNDO_LOG_EXT_STORAGE. */
-#define XES_ALLOCATED_V1 XES_ALLOCATED_TAGS
-
-/******************************************
- *           TXN_UNDO_LOG_XES_TAGS       *
- ******************************************/
-/** bit_0: Finish state of the transaction (true: ROLLBACK,
-false: other state). */
-#define XES_TAGS_ROLLBACK 0x01
-/**
-  bit_1: true if it's a ASSIGNED GCN, false it's a AUTOMATIC GCN. This bit is
-  only meaningful when doing async commit, and the state is prepare.
-
-  NOTE:
-  1. The commit gcn CSR is in the utc field of cmmt mark.
-  2. However, the proposal gcn CSR is in the txn_tags_1.
-*/
-#define XES_TAGS_AC_ASSIGNED 0x02
-
 /******************************************
  *           txn undo page reuse percent*
  ******************************************/
@@ -249,20 +217,6 @@ constexpr roll_ptr_t ROLL_PTR_SEC_DDL =
   @return         true      it's undo page
 */
 bool trx_undo_page_validate(const page_t *page);
-
-/** Confirm the consistent of scn, undo type, undo state. */
-bool undo_commit_mark_validate(const trx_undo_t *undo);
-
-/** Confirm the consistent of proposal mark. */
-bool undo_proposal_mark_validate(const trx_undo_t *undo);
-
-bool trx_undo_hdr_slot_validate(const trx_ulogf_t *log_hdr, mtr_t *mtr);
-
-bool trx_undo_hdr_txn_validate(const page_t *undo_page,
-                               const trx_ulogf_t *log_hdr, mtr_t *mtr);
-
-bool txn_slot_validate(const txn_slot_t &txn_slot);
-
 /** Check if an update undo log has been marked as purged.
 @param[in]  rseg txn rseg
 @param[in]  page_size
@@ -911,36 +865,11 @@ void trx_undo_header_add_space_for_xid(page_t *undo_page, trx_ulogf_t *log_hdr,
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
 
-#define assert_trx_undo_ptr_initial(trx) \
-  assert_undo_ptr_initial((&(trx)->txn_desc.undo_ptr))
-
-#define assert_trx_undo_ptr_allocated(trx) \
-  assert_undo_ptr_allocated((trx)->txn_desc.undo_ptr)
-
 #define trx_undo_page_validation(page)          \
   do {                                          \
     ut_a(lizard::trx_undo_page_validate(page)); \
   } while (0)
 
-#define trx_undo_hdr_slot_validation(undo_hdr, mtr)          \
-  do {                                                      \
-    ut_a(lizard::trx_undo_hdr_slot_validate(undo_hdr, mtr)); \
-  } while (0)
-
-#define trx_undo_hdr_txn_validation(undo_page, undo_hdr, mtr)          \
-  do {                                                                 \
-    ut_a(lizard::trx_undo_hdr_txn_validate(undo_page, undo_hdr, mtr)); \
-  } while (0)
-
-#define undo_commit_mark_validation(undo)          \
-  do {                                             \
-    ut_a(lizard::undo_commit_mark_validate(undo)); \
-  } while (0)
-
-#define undo_proposal_mark_validation(undo)          \
-  do {                                               \
-    ut_a(lizard::undo_proposal_mark_validate(undo)); \
-  } while (0)
 
 #define txn_undo_free_list_validation(rseg_hdr, undo_page, mtr)          \
   do {                                                                   \
@@ -949,14 +878,8 @@ void trx_undo_header_add_space_for_xid(page_t *undo_page, trx_ulogf_t *log_hdr,
 #else
 
 #define trx_undo_page_validation(page)
-#define assert_trx_undo_ptr_initial(trx)
-#define assert_trx_undo_ptr_allocated(trx)
 
-#define trx_undo_hdr_txn_validation(undo_page, undo_hdr, mtr)
-#define undo_commit_mark_validation(undo)
-#define undo_proposal_mark_validation(undo)
 #define txn_undo_free_list_validation(rseg_hdr, undo_page, mtr)
-#define trx_undo_hdr_slot_validation(undo_hdr, mtr)
 
 #endif
 

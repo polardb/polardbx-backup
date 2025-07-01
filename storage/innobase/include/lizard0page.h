@@ -33,9 +33,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef lizard0page_h
 #define lizard0page_h
 
-#include "page0types.h"
-#include "lizard0scn0types.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0undo0types.h"
+#include "page0types.h"
 
 struct dict_index_t;
 struct txn_desc_t;

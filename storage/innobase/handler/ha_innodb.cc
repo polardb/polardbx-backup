@@ -217,25 +217,25 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
 #include "lizard0mon.h"
-#include "lizard0read0read.h"
+#include "lizard0gcs0read.h"
 #include "lizard0row.h"
-#include "lizard0scn.h"
+#include "lizard0gcs0scn.h"
 #include "lizard0trx0rec.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
 
+#include "lizard0cmmt0cache.h"
 #include "lizard0dict0mem.h"
-#include "lizard0gcs0hist.h"
+#include "lizard0gcs0history.h"
 #include "lizard0gp.h"
 #include "lizard0ha_innodb.h"
 #include "lizard0mysql.h"
 #include "lizard0row0bamboo.h"
 #include "lizard0row0gpp.h"
-#include "lizard0tcn.h"
+#include "lizard0row0vers.h"
 #include "lizard0undo0retent.h"
 #include "lizard0xa.h"
-#include "lizard0xa.h"  // srv_stop_purge_no_heartbeat_timeout, ...
-#include "lizard0row0vers.h"
+#include "lizard0xa.h" // srv_stop_purge_no_heartbeat_timeout, ...
 
 #include "sql/xa/komodo0xa0specification.h"
 #include "sql/dd/komodo0dd0policy0types.h"
@@ -830,7 +830,10 @@ static PSI_mutex_info all_innodb_mutexes[] = {
     PSI_MUTEX_KEY(row_drop_list_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(ahi_enabled_mutex, 0, 0,
                   "Mutex used for AHI disabling and enabling."),
+    PSI_MUTEX_KEY(tid_list_mutex, 0, 0, PSI_DOCUMENT_ME),
+    PSI_MUTEX_KEY(tid_persist_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(scn_list_mutex, 0, 0, PSI_DOCUMENT_ME),
+    PSI_MUTEX_KEY(scn_persist_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(gcn_order_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(gcn_persist_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(undo_hdr_hash_mutex, 0, 0, PSI_DOCUMENT_ME),
@@ -1704,11 +1707,6 @@ static int innodb_shutdown(handlerton *, ha_panic_function) {
   }
 
   innobase::component_services::deinitialize_service_handles();
-
-  if (lizard::global_tcn_cache != nullptr) {
-    ut::delete_(lizard::global_tcn_cache);
-    lizard::global_tcn_cache = nullptr;
-  }
 
   return 0;
 }
@@ -5551,10 +5549,6 @@ static int innodb_init(void *p) {
     return innodb_init_abort();
   }
 
-  lizard::global_tcn_cache = ut::new_withkey<lizard::Global_tcn>(
-      ut::make_psi_memory_key(mem_key_tcn), lizard::tcn_cache_size_align(),
-      mem_key_tcn);
-
   return 0;
 }
 
@@ -6056,7 +6050,7 @@ static int innobase_commit(handlerton *hton, /*!< in: InnoDB handlerton */
       trx_start_if_not_started(trx, true, UT_LOCATION_HERE);
     }
 
-    assert_trx_commit_mark_initial(trx);
+    ut_ad(trx->txn_desc.is_cmmt_initial());
     if (trx_is_started(trx)) {
       komodo::commit_policy_copy(thd, trx);
     }
@@ -6158,8 +6152,7 @@ static int innobase_rollback(handlerton *hton, /*!< in: InnoDB handlerton */
 
   if (rollback_trx ||
       !thd_test_options(thd, OPTION_NOT_AUTOCOMMIT | OPTION_BEGIN)) {
-
-    assert_trx_commit_mark_initial(trx);
+    ut_ad(trx->txn_desc.is_cmmt_initial());
     if (trx_is_started(trx)) {
       komodo::commit_policy_copy(thd, trx);
     }
@@ -15367,9 +15360,7 @@ bool ha_innobase::get_se_private_data(dd::Table *dd_table, bool reset) {
     /** For data dict tables, it's always visible, and
     dict_index_t::is_usable return true if it found DD_INDEX_TRX_ID == 0.
     Here we give it a fake number. */
-    dd_index_set_se_private_for_system_cols(
-        i, 0,
-        txn_info_t{txn_desc->cmmt.scn, txn_desc->undo_ptr, txn_desc->cmmt.gcn});
+    dd_index_set_se_private_for_system_cols(i, 0, txn_info_t(*txn_desc));
 
     p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], FIL_PAGE_INDEX);
 
@@ -19242,7 +19233,7 @@ int ha_innobase::external_lock(THD *thd, /*!< in: handle to the user thread */
       //   mutex_enter(&trx_sys->mutex);
       //   trx_sys->mvcc->view_close(trx->read_view, true);
       //   mutex_exit(&trx_sys->mutex);
-      lizard::trx_vision_release(&trx->vision);
+      lizard::gcs_vision_release(&trx->vision);
     }
   }
 
@@ -19846,7 +19837,7 @@ THR_LOCK_DATA **ha_innobase::store_lock(
       //      trx_sys->mvcc->view_close(trx->read_view, true);
       //      mutex_exit(&trx_sys->mutex);
 
-      lizard::trx_vision_release(&trx->vision);
+      lizard::gcs_vision_release(&trx->vision);
     }
   }
 
@@ -23727,7 +23718,7 @@ static MYSQL_SYSVAR_ULONG(
     pfs_data_locks_max_locks_per_batch, pfs_data_locks_max_locks_per_batch,
     PLUGIN_VAR_OPCMDARG,
     "Maximum number of data locks that can be displayed for a single "
-    "batch in performance_schema.data_locks. (deprecated)",
+    "batch in performance_schema.data_locks.",
     NULL, NULL, 1024 * 1024, 1, 1024 * 1024 * 1024, 0);
 
 static MYSQL_SYSVAR_BOOL(
@@ -23760,6 +23751,22 @@ static MYSQL_SYSVAR_BOOL(inject_stress_test_for_panda,
                          PLUGIN_VAR_OPCMDARG,
                          "Whether to enable inject stress test for panda.",
                          NULL, NULL, false);
+
+static MYSQL_SYSVAR_BOOL(gcs_print_process_debug,
+                         lizard::srv_gcs_print_process_debug,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Whether to print process of Global Change System. ",
+                         NULL, NULL, false);
+
+static MYSQL_SYSVAR_UINT(gcs_scn_list_shards, lizard::srv_gcs_scn_list_shards,
+                         PLUGIN_VAR_RQCMDARG | PLUGIN_VAR_READONLY,
+                         "The number of shards for GCS scn lists.", NULL, NULL,
+                         2, 1, 1024, 0);
+
+static MYSQL_SYSVAR_UINT(gcs_tid_list_shards, lizard::srv_gcs_tid_list_shards,
+                         PLUGIN_VAR_RQCMDARG | PLUGIN_VAR_READONLY,
+                         "The number of shards for GCS tid lists.", NULL, NULL,
+                         2, 1, FSP_IMPLICIT_TXN_TABLESPACES, 0);
 #ifdef UNIV_DEBUG
 static MYSQL_SYSVAR_UINT(dbug_gpp_no, lizard::dbug_gpp_no, PLUGIN_VAR_OPCMDARG,
                          "Set gpp_no for debug use.", NULL, NULL, PAGE_NO_MAX,
@@ -23769,6 +23776,12 @@ static MYSQL_SYSVAR_ULONG(dbug_panda_index_id, lizard::dbug_panda_index_id,
                           PLUGIN_VAR_OPCMDARG,
                           "Set index_id of a panda index for debug use.", NULL,
                           NULL, 0, 0, ULONG_MAX, 0);
+
+static MYSQL_SYSVAR_BOOL(
+    dbug_gcs_enable_traverse_scn_list, lizard::dbug_gcs_enable_traverse_scn_list,
+    PLUGIN_VAR_OPCMDARG,
+    "Whether to enable traverse scn list, only for purge waiting.", NULL, NULL,
+    false);
 #endif /* UNIV_DEBUG */
 
 static MYSQL_SYSVAR_BOOL(
@@ -24029,9 +24042,13 @@ static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(index_lock_guess_clust_enabled),
     MYSQL_SYSVAR(inject_stress_test_for_panda),
     MYSQL_SYSVAR(cleanout_dirty_threshold),
+    MYSQL_SYSVAR(gcs_print_process_debug),
+    MYSQL_SYSVAR(gcs_tid_list_shards),
+    MYSQL_SYSVAR(gcs_scn_list_shards),
 #ifdef UNIV_DEBUG
     MYSQL_SYSVAR(dbug_gpp_no),
     MYSQL_SYSVAR(dbug_panda_index_id),
+    MYSQL_SYSVAR(dbug_gcs_enable_traverse_scn_list),
 #endif /* UNIV_DEBUG */
     MYSQL_SYSVAR(encrypt_algorithm),
     MYSQL_SYSVAR(quick_purge_build_prev_version),

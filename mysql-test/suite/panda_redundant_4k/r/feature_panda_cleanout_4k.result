@@ -354,7 +354,7 @@ id	c1
 500	50
 show status like '%cleanout_txn%';
 Variable_name	Value
-Lizard_scan_cleanout_txn_clean	0
+Lizard_scan_cleanout_txn_clean	1
 show status like '%commit_cleanout_c%';
 Variable_name	Value
 Lizard_commit_cleanout_clean	0

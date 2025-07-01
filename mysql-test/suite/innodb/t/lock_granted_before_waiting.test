@@ -65,8 +65,8 @@ INSERT INTO t1 (id,val) VALUES (1, "a"),  (3, "c"), (1998,"x"), (2000, "z");
 
 --connection con3
   --let i=10
-  # 16k page, each record > 200 bytes, so 80 rows should be enough
-  while($i<100){
+  # 16k page, each record == 249 bytes, so 70 rows should be enough
+  while($i<90){
     --eval INSERT INTO t1 (id,val) VALUES ($i,"x")
     --inc $i
   }

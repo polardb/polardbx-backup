@@ -36,3 +36,7 @@ Lizard_txn_read_guess_request	#
 Lizard_txn_read_guess_fail	#
 Lizard_tcn_cache_hit	#
 Lizard_tcn_cache_miss	#
+Lizard_tcn_cache_write	#
+Lizard_query_wait_count	#
+Lizard_query_wait_time	#
+Lizard_query_wait_timeout	#

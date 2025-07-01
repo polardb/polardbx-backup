@@ -44,7 +44,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <set>
 #include <vector>
 
-#include "lizard0scn0types.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0txn0service.h"
 #include "lizard0trx0service.h"
 

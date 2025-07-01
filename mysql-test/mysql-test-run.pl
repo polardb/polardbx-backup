@@ -302,6 +302,7 @@ our @DEFAULT_SUITES = qw(
   polarx_rpc
   proxy
   panda
+  panda_redundant_4k
 );
 
 our $DEFAULT_SUITES = join ',', @DEFAULT_SUITES;
@@ -5167,7 +5168,7 @@ sub run_testcase ($) {
       $ret = run_query($mysqld_leader, $query, "run_query.log", "run_query.error");
       last if ($ret == 0);
       $err_cnt++;
-      if ($err_cnt >= 20) {
+      if ($err_cnt >= 40) {
         mtr_warning("Fail to change consensus_leader after $err_cnt times trying!!!");
         report_failure_and_restart($tinfo);
         return 1;

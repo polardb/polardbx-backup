@@ -43,6 +43,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "fsp0types.h"
 #include "fut0fut.h"
 #include "ha_prototypes.h"
+#include "lizard0gcs0scn.h"
 #include "log0buf.h"
 #include "log0chkp.h"
 #include "mach0data.h"
@@ -180,20 +181,16 @@ void trx_purge_sys_initialize(uint32_t n_purge_threads,
 
   new (&purge_sys->vision) lizard::Vision();
 
-  lizard::trx_clone_oldest_vision(&purge_sys->vision);
+  lizard::gcs_clone_oldest_vision(&purge_sys->vision);
 
   purge_sys->view_active = true;
 
   purge_sys->rseg_iter = ut::new_withkey<lizard::TxnUndoRsegsIterator>(
       UT_NEW_THIS_FILE_PSI_KEY, purge_sys);
 
-  /* reload purged_scn from heap */
-  lizard::trx_purge_set_purged_scn(lizard::trx_purge_reload_purged_scn());
+  lizard::gcs_clean_init_purge();
 
-  new (&purge_sys->purged_gcn) lizard::Purged_gcn;
-  purge_sys->purged_gcn.init();
-
-  purge_sys->truncating_list_scn.push(purge_sys->purged_scn.load());
+  purge_sys->truncating_list_scn.push(lizard::gcs_clean_purged_scn());
 }
 
 void trx_purge_sys_close() {
@@ -230,17 +227,9 @@ void trx_purge_sys_close() {
   call_destructor(&purge_sys->undo_trunc);
   call_destructor(&purge_sys->rsegs_queue);
 
-  call_destructor(&purge_sys->purged_gcn);
-
   ut::free(purge_sys);
 
   purge_sys = nullptr;
-}
-
-/** Get current purged GCN number */
-gcn_t gcs_get_purged_gcn() {
-  ut_a(purge_sys);
-  return purge_sys->purged_gcn.get();
 }
 
 /*================ UNDO LOG HISTORY LIST =============================*/
@@ -271,7 +260,7 @@ void trx_purge_add_update_undo_to_history(
 
   undo_header = undo_page + undo->hdr_offset;
 
-  trx_undo_hdr_slot_validation(undo_header, mtr);
+  ut_ad(lizard::trx_undo_hdr_read_slot(undo_header, mtr).is_validate());
 
   if (undo->state != TRX_UNDO_CACHED) {
     ulint hist_size;
@@ -311,7 +300,7 @@ void trx_purge_add_update_undo_to_history(
   }
 
   /* Update maximum transaction scn for this rollback segment. */
-  assert_trx_commit_mark_allocated(trx);
+  ut_ad(trx->txn_desc.is_cmmt_alloced());
   mlog_write_ull(rseg_header + TRX_RSEG_MAX_TRX_SCN, trx->txn_desc.cmmt.scn,
                  mtr);
 
@@ -2470,8 +2459,9 @@ ulint trx_purge(ulint n_purge_threads, /*!< in: number of purge tasks
 
   purge_sys->view_active = false;
 
-  //old_scn = purge_sys->vision.snapshot_scn();
-  lizard::trx_clone_oldest_vision(&purge_sys->vision);
+  // old_scn = purge_sys->vision.snapshot_scn();
+   lizard::gcs_clone_oldest_vision(
+       &purge_sys->vision IF_DEBUG(, lizard::dbug_gcs_enable_traverse_scn_list));
   /* In the following special case, the purge view will back down:
   If all transactions are with no GTIDs within a GTID persistence cycle,
   and then one transation has GTID, Clone_persist_gtid will return an older
@@ -2843,6 +2833,5 @@ ulint trx_erase_attach_undo_recs(const ulint n_purge_threads,
 
 void trx_purge_t::push_purged(const commit_order_t &ommt) {
   ut_a(!ommt.is_null());
-  purged_scn.store(ommt.scn);
-  purged_gcn.flush(ommt.gcn);
+  lizard::gcs_clean_advance_purge(ommt);
 }

@@ -257,7 +257,7 @@ SET(INNOBASE_SOURCES
   ut/ut0ut.cc
   ut/ut0vec.cc
   ut/ut0wqueue.cc
-  trx/lizard0scn.cc
+  trx/lizard0gcs0scn.cc
   trx/lizard0gcs.cc
   dict/lizard0dict.cc
   fil/lizard0fil.cc
@@ -272,18 +272,17 @@ SET(INNOBASE_SOURCES
   trx/lizard0erase.cc
   ut/lizard0ut.cc
   page/lizard0page.cc
-  read/lizard0read.cc
+  read/lizard0gcs0read.cc
   read/lizard0read0xa.cc
   trx/lizard0trx.cc
-  dict/lizard0gcs0hist.cc
+  trx/lizard0gcs0history.cc
   row/lizard0mysql.cc
   row/lizard0row0gpp.cc
   trx/lizard0gp.cc
   trx/lizard0xa.cc
-  trx/lizard0tcn.cc
+  trx/lizard0cmmt0cache.cc
   trx/lizard0txn.cc
   trx/lizard0txn0rec.cc
-  trx/lizard0undo0types.cc
   dict/lizard0dict0mem.cc
   data/lizard0data0data.cc
   mtr/lizard0mtr0log.cc
@@ -312,6 +311,14 @@ SET(INNOBASE_SOURCES
   btr/lizard0btr0cur0gpp.cc
   btr/lizard0btr0pcur.cc
   row/lizard0row0undo.cc
+  trx/lizard0gcs0snapshot.cc
+  trx/lizard0gcs0clean.cc
+  trx/lizard0gcs0cache.cc
+  trx/lizard0gcs0gcn.cc
+  trx/lizard0gcs0tid.cc
+  trx/lizard0gcs0utc.cc
+  trx/lizard0txn0slot.cc
+  trx/lizard0txn0mem.cc
   )
 
 # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=98753

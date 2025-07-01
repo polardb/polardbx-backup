@@ -97,10 +97,8 @@ bool All_locks_iterator::iterate_over_current_cell(Locks_hashtable &hash_table,
                                                m_bucket_id};
   m_bucket_id = hash_table.find_set_in_this_shard(m_bucket_id);
   if (m_bucket_id < hash_table.get_n_cells()) {
-    hash_table.find_in_cell(m_bucket_id, [&](lock_t *lock) {
-      std::forward<F>(f)(*lock);
-      return false;
-    });
+    hash_table.find_in_cell(
+        m_bucket_id, [&](lock_t *lock) { return std::forward<F>(f)(*lock); });
 
     m_bucket_id += locksys::Latches::SHARDS_COUNT;
   }
@@ -112,7 +110,7 @@ bool All_locks_iterator::iterate_over_current_cell(Locks_hashtable &hash_table,
 }
 
 bool All_locks_iterator::iterate_over_next_batch(
-    const std::function<void(const lock_t &lock)> &f) {
+    const std::function<bool(const lock_t &lock)> &f) {
   /*
     We want to report at least one lock.
     We will search for it in:
@@ -126,8 +124,8 @@ bool All_locks_iterator::iterate_over_next_batch(
   bool found_at_least_one_lock = false;
 
   auto report_lock = [&found_at_least_one_lock, &f](const lock_t &lock) {
-    f(lock);
     found_at_least_one_lock = true;
+    return f(lock);
   };
 
   while (!found_at_least_one_lock && m_stage != stage_t::DONE) {

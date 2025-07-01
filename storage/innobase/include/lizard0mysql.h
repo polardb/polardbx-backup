@@ -29,8 +29,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef lizard0mysql_h
 #define lizard0mysql_h
 
-#include "lizard0scn.h"
-#include "lizard0read0types.h"
+#include "lizard0gcs0read0types.h"
+#include "lizard0cmmt0types.h"
 #include "sql/transaction/komodo0snapshot.h"
 
 struct row_prebuilt_t;
@@ -100,6 +100,24 @@ struct asof_query_context_t {
     m_snapshot_vision = nullptr;
   }
 };
+
+/**
+  A helper class: backup trx->vision.m_snapshot_scn and restores it.
+*/
+class AsofVisonWrapper {
+ public:
+  AsofVisonWrapper() : m_vision(nullptr) {}
+
+  ~AsofVisonWrapper() { release_snapshot_vision(); }
+
+  void trx_store_snapshot_vision(row_prebuilt_t *prebuilt);
+
+  void release_snapshot_vision();
+
+ private:
+  Vision *m_vision;
+};
+
 
 /**
   Try to convert flashback query in mysql to as-of query in innodb.

@@ -604,8 +604,9 @@ void commit_cleanout_collect(que_thr_t *thr, btr_cur_t *cursor, rec_t *rec,
 
         cleanout_ctx_t cctx(&dup_cursor, trx->cleanout);
 
-        txn_rec_t txn_rec{trx->id, trx->txn_desc.cmmt.scn,
-                          trx->txn_desc.undo_ptr, trx->txn_desc.cmmt.gcn};
+        txn_rec_t txn_rec;
+        txn_rec.copy_from_txn_desc(trx);
+
         ut_ad(txn_rec.is_active());
 
         cctx(MTR_LOG_NONE).collect_txn(txn_rec, layout);
@@ -655,16 +656,17 @@ void cleanout_after_commit(trx_t *trx, bool serialised) {
   }
   ut_ad(trx->txn_desc.is_whole_committed());
 
-  txn_rec_t txn_rec{trx->id, trx->txn_desc.cmmt.scn, trx->txn_desc.undo_ptr,
-                    trx->txn_desc.cmmt.gcn};
+  txn_rec_t txn_rec;
+  txn_rec.copy_from_txn_desc(trx);
 
   trx->cleanout->commit(txn_rec);
   trx->cleanout->execute();
 }
 
 /** Constructor */
-cleanout_ctx_t::cleanout_ctx_t(btr_pcur_t *pcur)
-    : m_bcur(nullptr),
+cleanout_ctx_t::cleanout_ctx_t(trx_t *trx, btr_pcur_t *pcur)
+    : m_trx(trx),
+      m_bcur(nullptr),
       m_cleanout(nullptr),
       m_tcursor(nullptr),
       m_gcursor(nullptr),
@@ -678,7 +680,8 @@ cleanout_ctx_t::cleanout_ctx_t(btr_pcur_t *pcur)
 
 /** Constructor */
 cleanout_ctx_t::cleanout_ctx_t(btr_pcur_t *pcur, Cleanout *cleanout)
-    : m_bcur(nullptr),
+    : m_trx(nullptr),
+      m_bcur(nullptr),
       m_cleanout(cleanout),
       m_tcursor(nullptr),
       m_gcursor(nullptr),
@@ -691,7 +694,8 @@ cleanout_ctx_t::cleanout_ctx_t(btr_pcur_t *pcur, Cleanout *cleanout)
 
 /** Constructor */
 cleanout_ctx_t::cleanout_ctx_t(btr_cur_t *bcur, Cleanout *cleanout)
-    : m_bcur(bcur),
+    : m_trx(nullptr),
+      m_bcur(bcur),
       m_cleanout(cleanout),
       m_tcursor(nullptr),
       m_gcursor(nullptr),

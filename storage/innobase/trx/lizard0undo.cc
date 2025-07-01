@@ -45,17 +45,22 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "lizard0cleanout0safe.h"
 #include "lizard0erase.h"
+#include "lizard0cmmt0types.h"
+#include "lizard0erase.h"
 #include "lizard0gcs.h"
 #include "lizard0mon.h"
 #include "lizard0mtr.h"
+#include "lizard0mtr.h"
 #include "lizard0mysql.h"
 #include "lizard0row.h"
-#include "lizard0scn.h"
 #include "lizard0txn.h"
+#include "lizard0txn.h"
+#include "lizard0txn0slot0types.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
 #include "lizard0undo0retent.h"
 #include "lizard0undo0types.h"
+#include "lizard0ut.h"
 #include "lizard0xa.h"
 
 /**
@@ -113,25 +118,100 @@ this program; if not, write to the Free Software Foundation, Inc.,
 */
 
 bool trx_undo_t::tags_allocated() const {
-  return xes_storage & XES_ALLOCATED_TAGS;
+  return xes_storage_t(xes_storage).has_tags();
 }
-void trx_undo_t::allocate_tags() { xes_storage |= XES_ALLOCATED_TAGS; }
+void trx_undo_t::allocate_tags() { xes_storage_t::allocate_tags(xes_storage); }
 bool trx_undo_t::ac_prepare_allocated() const {
-  return xes_storage & XES_ALLOCATED_AC_PREPARE;
+  return xes_storage_t(xes_storage).has_ac_prepare();
 }
 bool trx_undo_t::ac_commit_allocated() const {
-  return xes_storage & XES_ALLOCATED_AC_COMMIT;
+  return xes_storage_t(xes_storage).has_ac_commit();
 }
 void trx_undo_t::allocate_ac_prepare() {
-  xes_storage |= XES_ALLOCATED_AC_PREPARE;
+  xes_storage_t::allocate_ac_prepare(xes_storage);
 }
 void trx_undo_t::allocate_ac_commit() {
-  xes_storage |= XES_ALLOCATED_AC_COMMIT;
+  xes_storage_t::allocate_ac_commit(xes_storage);
 }
-void trx_undo_t::set_rollback_on_tags() { tags |= XES_TAGS_ROLLBACK; }
-void trx_undo_t::set_ac_csr_assigned_on_tags() { tags |= XES_TAGS_AC_ASSIGNED; }
+void trx_undo_t::set_rollback_on_tags() { xes_tags_t::mark_rollback(tags); }
+void trx_undo_t::set_ac_csr_assigned_on_tags() {
+  xes_tags_t::mark_assigned(tags);
+}
 bool trx_undo_t::ac_csr_assigned_on_tags() const {
-  return tags & XES_TAGS_AC_ASSIGNED;
+  return xes_tags_t(tags).is_assigned();
+}
+
+/** Confirm the consistent of scn, undo type, undo state. */
+bool trx_undo_t::is_cmmt_validate() const {
+  if (type == TRX_UNDO_INSERT) {
+    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_FREE) {
+      ut_a(cmmt.is_initial());
+    } else if (state == TRX_UNDO_ACTIVE || is_prepared()) {
+      ut_a(cmmt.is_initial());
+    } else {
+      ut_a(0);
+    }
+  } else if (type == TRX_UNDO_UPDATE) {
+    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE) {
+      /** The update undo log has put into history,
+          so commit scn must be valid */
+      ut_a(cmmt.is_alloced());
+    } else if (state == TRX_UNDO_ACTIVE || is_prepared()) {
+      /** The transaction still be active or has been prepared, */
+      ut_a(cmmt.is_initial());
+    } else if (state == TRX_UNDO_TO_FREE) {
+      /** It's impossible to be FREE for update undo log */
+      ut_a(0);
+    } else {
+      ut_a(0);
+    }
+  } else if (type == TRX_UNDO_TXN) {
+    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE) {
+      /** The txn undo log has put into history,
+          so commit scn must be valid */
+      ut_a(cmmt.is_alloced());
+    } else if (state == TRX_UNDO_ACTIVE || is_prepared()) {
+      /** The transaction still be active or has been prepared, */
+      ut_a(cmmt.is_initial());
+    } else if (state == TRX_UNDO_TO_FREE) {
+      /** It's impossible to be FREE for txn undo log */
+      ut_a(0);
+    } else {
+      ut_a(0);
+    }
+  } else {
+    ut_a(0);
+  }
+  return true;
+}
+
+/** Confirm the consistent of proposal mark. */
+bool trx_undo_t::is_pmmt_validate() const {
+  if (type == TRX_UNDO_INSERT || type == TRX_UNDO_UPDATE) {
+    ut_a(pmmt.is_initial());
+  } else if (type == TRX_UNDO_TXN) {
+    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE ||
+        state == TRX_UNDO_PREPARED_IN_TC) {
+      if (!pmmt.is_null()) {
+        ut_a(pmmt.is_alloced());
+      } else {
+        ut_a(pmmt.is_initial());
+      }
+    } else if (state == TRX_UNDO_ACTIVE) {
+      /** Might "prepare->rollback background" */
+      ut_a(pmmt.is_initial() || pmmt.is_alloced());
+    } else if (TRX_UNDO_PREPARED_80028 || state == TRX_UNDO_PREPARED) {
+      ut_a(pmmt.is_initial());
+    } else if (state == TRX_UNDO_TO_FREE) {
+      /** It's impossible to be FREE for txn undo log */
+      ut_error;
+    } else {
+      ut_error;
+    }
+  } else {
+    ut_error;
+  }
+  return true;
 }
 
 namespace lizard {
@@ -171,129 +251,6 @@ bool trx_undo_page_validate(const page_t *page) {
   return true;
 }
 
-/** Confirm the consistent of scn, undo type, undo state. */
-bool undo_commit_mark_validate(const trx_undo_t *undo) {
-  commit_mark_t cmmt = undo->cmmt;
-  ulint type = undo->type;
-  ulint state = undo->state;
-
-  if (type == TRX_UNDO_INSERT) {
-    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_FREE) {
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_INITIAL);
-    } else if (state == TRX_UNDO_ACTIVE || undo->is_prepared()) {
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_INITIAL);
-    } else {
-      ut_a(0);
-    }
-  } else if (type == TRX_UNDO_UPDATE) {
-    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE) {
-      /** The update undo log has put into history,
-          so commit scn must be valid */
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_ALLOCATED);
-    } else if (state == TRX_UNDO_ACTIVE || undo->is_prepared()) {
-      /** The transaction still be active or has been prepared, */
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_INITIAL);
-    } else if (state == TRX_UNDO_TO_FREE) {
-      /** It's impossible to be FREE for update undo log */
-      ut_a(0);
-    } else {
-      ut_a(0);
-    }
-  } else if (type == TRX_UNDO_TXN) {
-    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE) {
-      /** The txn undo log has put into history,
-          so commit scn must be valid */
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_ALLOCATED);
-    } else if (state == TRX_UNDO_ACTIVE || undo->is_prepared()) {
-      /** The transaction still be active or has been prepared, */
-      ut_a(commit_mark_state(cmmt) == SCN_STATE_INITIAL);
-    } else if (state == TRX_UNDO_TO_FREE) {
-      /** It's impossible to be FREE for txn undo log */
-      ut_a(0);
-    } else {
-      ut_a(0);
-    }
-  } else {
-    ut_a(0);
-  }
-  return true;
-}
-
-bool undo_proposal_mark_validate(const trx_undo_t *undo) {
-  proposal_mark_t pmmt = undo->pmmt;
-  ulint type = undo->type;
-  ulint state = undo->state;
-
-  if (type == TRX_UNDO_INSERT || type == TRX_UNDO_UPDATE) {
-    ut_a(proposal_mark_state(pmmt) == PROPOSAL_STATE_NULL);
-  } else if (type == TRX_UNDO_TXN) {
-    if (state == TRX_UNDO_CACHED || state == TRX_UNDO_TO_PURGE ||
-        state == TRX_UNDO_PREPARED_IN_TC) {
-      if (!pmmt.is_null()) {
-        ut_a(proposal_mark_state(pmmt) == PROPOSAL_STATE_ALLOCATED);
-      } else {
-        ut_a(proposal_mark_state(pmmt) == PROPOSAL_STATE_NULL);
-      }
-    } else if (state == TRX_UNDO_ACTIVE) {
-      /** Might "prepare->rollback background" */
-      ut_a(proposal_mark_state(pmmt) == PROPOSAL_STATE_ALLOCATED ||
-           proposal_mark_state(pmmt) == PROPOSAL_STATE_NULL);
-    } else if (TRX_UNDO_PREPARED_80028 || state == TRX_UNDO_PREPARED) {
-      ut_a(proposal_mark_state(pmmt) == PROPOSAL_STATE_NULL);
-    } else if (state == TRX_UNDO_TO_FREE) {
-      /** It's impossible to be FREE for txn undo log */
-      ut_error;
-    } else {
-      ut_error;
-    }
-  } else {
-    ut_error;
-  }
-
-  return true;
-}
-
-bool txn_slot_validate(const txn_slot_t &txn_slot) {
-  if (txn_slot.magic_n != TXN_MAGIC_N) {
-    return false;
-  }
-
-  if (txn_slot.tags_allocated()) {
-    if (txn_slot.state == TXN_UNDO_LOG_ACTIVE) {
-      if (txn_slot.is_rollback()) {
-        return false;
-      }
-    }
-  }
-
-  if (txn_slot.ac_commit_allocated()) {
-    if (txn_slot.maddr.is_null()) {
-      return false;
-    }
-  }
-
-  slot_addr_t slot_addr(txn_slot.slot_ptr);
-  if (!slot_addr_validate(slot_addr)) {
-    return false;
-  }
-
-  return true;
-}
-
-bool trx_undo_hdr_slot_validate(const trx_ulogf_t *log_hdr, mtr_t *mtr) {
-  slot_addr_t slot_addr;
-  slot_addr = trx_undo_hdr_read_slot(log_hdr, mtr);
-  return slot_addr_validate(slot_addr);
-}
-
-/** Confirm the SLOT is valid in undo log header */
-bool trx_undo_hdr_txn_validate(const page_t *undo_page,
-                               const trx_ulogf_t *log_hdr, mtr_t *mtr) {
-  txn_slot_t txn_slot;
-  trx_undo_hdr_read_txn_slot(undo_page, log_hdr, mtr, &txn_slot);
-  return txn_slot_validate(txn_slot);
-}
-
 /** Check if an update undo log has been marked as purged.
 @param[in]  rseg txn rseg
 @param[in]  page_size
@@ -310,7 +267,6 @@ bool txn_undo_log_has_purged(const trx_rseg_t *rseg,
   trx_ulogf_t *log_hdr;
   ulint type, flag;
   trx_id_t trx_id;
-  slot_addr_t slot_addr;
   trx_id_t txn_trx_id = TRX_ID_MAX;
   ulint txn_state = TXN_UNDO_LOG_PURGED;
   trx_ulogf_t *txn_hdr;
@@ -330,7 +286,7 @@ bool txn_undo_log_has_purged(const trx_rseg_t *rseg,
   ut_ad(!(flag & TRX_UNDO_FLAG_TXN));
 
   /* Get addr of the corresponding txn undo log header */
-  slot_addr = trx_undo_hdr_read_slot(log_hdr, &mtr);
+  slot_addr_t slot_addr = trx_undo_hdr_read_slot(log_hdr, &mtr);
   if (slot_addr.is_no_redo()) goto no_txn;
   ut_a(!slot_addr.is_null());
 
@@ -373,7 +329,7 @@ no_txn:
  * */
 bool trx_undo_hdr_cmmt_committed(trx_ulogf_t *log_hdr, mtr_t *mtr) {
   commit_mark_t cmmt = trx_undo_hdr_read_cmmt(log_hdr, mtr);
-  if (commit_mark_state(cmmt) == SCN_STATE_ALLOCATED) return true;
+  if (cmmt.is_alloced()) return true;
 
   return false;
 }
@@ -442,10 +398,12 @@ void trx_undo_hdr_write_cmmt(trx_ulogf_t *log_hdr, commit_mark_t &cmmt,
   trx_undo_page_validation(page_align(log_hdr));
 
   /** utc didn't include csr. */
-  ut_ad(UTC_GET_CSR(cmmt.us) == 0);
+  ut_ad(UTC::interpet_csr(cmmt.us) == 0);
+
+  UTC utc(cmmt.us, cmmt.csr);
 
   mlog_write_ull(log_hdr + TRX_UNDO_SCN, cmmt.scn, mtr);
-  mlog_write_ull(log_hdr + TRX_UNDO_UTC, encode_utc(cmmt.us, cmmt.csr), mtr);
+  mlog_write_ull(log_hdr + TRX_UNDO_UTC, utc.encode(), mtr);
   mlog_write_ull(log_hdr + TRX_UNDO_GCN, cmmt.gcn, mtr);
 }
 
@@ -465,15 +423,13 @@ commit_mark_t trx_undo_hdr_read_cmmt(const trx_ulogf_t *log_hdr, mtr_t *mtr) {
   trx_undo_page_validation(page_align(log_hdr));
 
   commit_mark_t cmmt;
+  UTC utc;
 
   cmmt.scn = mach_read_from_8(log_hdr + TRX_UNDO_SCN);
   cmmt.gcn = mach_read_from_8(log_hdr + TRX_UNDO_GCN);
 
-  std::pair<utc_t, csr_t> utc =
-      decode_utc(mach_read_from_8(log_hdr + TRX_UNDO_UTC));
-
-  cmmt.us = utc.first;
-  cmmt.csr = utc.second;
+  utc.decode(mach_read_from_8(log_hdr + TRX_UNDO_UTC));
+  std::tie(cmmt.us, cmmt.csr) = utc.get();
 
   return cmmt;
 }
@@ -495,15 +451,13 @@ commit_mark_t txn_undo_hdr_read_prev_cmmt(const trx_ulogf_t *log_hdr,
   trx_undo_page_validation(page_align(log_hdr));
 
   commit_mark_t cmmt;
+  UTC utc;
 
   cmmt.scn = mach_read_from_8(log_hdr + TXN_UNDO_PREV_SCN);
   cmmt.gcn = mach_read_from_8(log_hdr + TXN_UNDO_PREV_GCN);
 
-  std::pair<utc_t, csr_t> utc =
-      decode_utc(mach_read_from_8(log_hdr + TXN_UNDO_PREV_UTC));
-
-  cmmt.us = utc.first;
-  cmmt.csr = utc.second;
+  utc.decode(mach_read_from_8(log_hdr + TXN_UNDO_PREV_UTC));
+  std::tie(cmmt.us, cmmt.csr) = utc.get();
 
   return cmmt;
 }
@@ -542,7 +496,7 @@ static void txn_undo_hdr_write_xa_master(trx_ulogf_t *log_hdr,
 
   mlog_write_ull(log_hdr + TXN_UNDO_LOG_XES_AC_MASTER_TID, maddr.tid, mtr);
 
-  ut_a(undo_ptr_is_slot(maddr.slot_ptr));
+  ut_a(undo_addr_t::decode_is_slot(maddr.slot_ptr));
 
   mlog_write_ull(log_hdr + TXN_UNDO_LOG_XES_AC_MASTER_SLOT_PTR, maddr.slot_ptr,
                  mtr);
@@ -563,10 +517,9 @@ static proposal_mark_t txn_undo_hdr_read_pmmt(const trx_ulogf_t *log_hdr,
       MTR_MEMO_PAGE_S_FIX | MTR_MEMO_PAGE_X_FIX | MTR_MEMO_PAGE_SX_FIX));
 
   pmmt.gcn = mach_read_from_8(log_hdr + TXN_UNDO_LOG_XES_AC_PROPOSAL_GCN);
-  pmmt.csr =
-      undo_decode_xes_tags(
-          mtr_read_ulint(log_hdr + TXN_UNDO_LOG_XES_TAGS, MLOG_2BYTES, mtr))
-          .csr;
+  pmmt.csr = xes_tags_t(mtr_read_ulint(log_hdr + TXN_UNDO_LOG_XES_TAGS,
+                                       MLOG_2BYTES, mtr))
+                 .csr();
   return pmmt;
 }
 
@@ -654,14 +607,16 @@ void trx_undo_hdr_txn_ext_init(page_t *undo_page, trx_ulogf_t *log_hdr,
   mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_MAGIC, TXN_MAGIC_N, MLOG_4BYTES,
                    mtr);
 
-  assert_commit_mark_allocated(prev_image);
+  ut_ad(prev_image.is_alloced());
   /* Write the prev scn */
   mlog_write_ull(log_hdr + TXN_UNDO_PREV_SCN, prev_image.scn, mtr);
-  /* Write the prev utc */
-  ut_ad(UTC_GET_CSR(prev_image.us) == 0);
 
-  mlog_write_ull(log_hdr + TXN_UNDO_PREV_UTC,
-                 encode_utc(prev_image.us, prev_image.csr), mtr);
+  /* Write the prev utc */
+  ut_ad(UTC::interpet_csr(prev_image.us) == 0);
+
+  UTC utc(prev_image.us, prev_image.csr);
+  mlog_write_ull(log_hdr + TXN_UNDO_PREV_UTC, utc.encode(), mtr);
+
   /* Write the prev gcn */
   mlog_write_ull(log_hdr + TXN_UNDO_PREV_GCN, prev_image.gcn, mtr);
 
@@ -670,8 +625,8 @@ void trx_undo_hdr_txn_ext_init(page_t *undo_page, trx_ulogf_t *log_hdr,
 
   if (DBUG_EVALUATE_IF("sim_old_txn_undo_hdr", true, false)) {
     /* TXN old format: Write the txn undo extension flag */
-    mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_STORAGE,
-                     XES_ALLOCATED_NONE, MLOG_1BYTE, mtr);
+    mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_STORAGE, xes_storage_t::v0(),
+                     MLOG_1BYTE, mtr);
   } else {
     /* Write the txn undo extension flag */
     mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_STORAGE, xes_storage,
@@ -694,9 +649,6 @@ void trx_undo_hdr_txn_ext_init(page_t *undo_page, trx_ulogf_t *log_hdr,
   @return         decoded slot_addr_t
 */
 slot_addr_t trx_undo_hdr_read_slot(const trx_ulogf_t *log_hdr, mtr_t *mtr) {
-  slot_ptr_t slot_ptr;
-  slot_addr_t slot_addr;
-
   /** Here must hold the S/SX/X lock on the page */
   ut_ad(mtr_memo_contains_page_flagged(
       mtr, log_hdr,
@@ -705,10 +657,7 @@ slot_addr_t trx_undo_hdr_read_slot(const trx_ulogf_t *log_hdr, mtr_t *mtr) {
   /** Validate the undo page */
   trx_undo_page_validation(page_align(log_hdr));
 
-  slot_ptr = mach_read_from_8(log_hdr + TRX_UNDO_SLOT);
-  slot_addr.decode(slot_ptr);
-
-  return slot_addr;
+  return slot_addr_t(mach_read_from_8(log_hdr + TRX_UNDO_SLOT));
 }
 
 /**
@@ -723,11 +672,9 @@ void trx_undo_hdr_write_slot(trx_ulogf_t *log_hdr, const slot_addr_t &slot_addr,
   ut_ad(mtr_memo_contains_page_flagged(
       mtr, log_hdr, MTR_MEMO_PAGE_SX_FIX | MTR_MEMO_PAGE_X_FIX));
 
-  ut_ad(slot_addr_validate(slot_addr));
+  ut_ad(slot_addr.is_validate());
 
-  slot_ptr_t slot_ptr = slot_addr.encode();
-
-  mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_ptr, mtr);
+  mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_addr.encode(), mtr);
 }
 
 /**
@@ -742,30 +689,28 @@ slot_addr_t trx_undo_hdr_write_slot(trx_ulogf_t *log_hdr, const trx_t *trx,
   ut_ad(mtr_memo_contains_page_flagged(
       mtr, log_hdr, MTR_MEMO_PAGE_SX_FIX | MTR_MEMO_PAGE_X_FIX));
 
-  slot_ptr_t slot_ptr;
   if (trx_is_txn_rseg_updated(trx)) {
-    assert_trx_undo_ptr_allocated(trx);
-    ut_ad(undo_ptr_get_csr(trx->txn_desc.undo_ptr) == CSR_AUTOMATIC);
+    ut_ad(trx->txn_desc.is_slot_alloced());
+    ut_ad(undo_addr_t::decode_csr(trx->txn_desc.undo_ptr) == CSR_AUTOMATIC);
 
     trx_undo_t *txn_undo = trx->rsegs.m_txn.txn_undo;
     ut_ad(txn_undo);
 
-    slot_ptr = txn_undo->slot_addr.encode();
-    mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_ptr, mtr);
+    slot_addr_t slot_addr = txn_undo->slot_addr;
 
-    return txn_undo->slot_addr;
+    mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_addr.encode(), mtr);
+    return slot_addr;
   } else {
     /**
       If it's temporary table, didn't have txn undo, but it will have
       update/insert undo log header.
     */
-    slot_ptr = txn_sys_t::SLOT_ADDR_NO_REDO.encode();
-    mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_ptr, mtr);
+    slot_addr_t slot_addr = txn_sys_t::SLOT_ADDR_NO_REDO;
 
-    return txn_sys_t::SLOT_ADDR_NO_REDO;
+    mlog_write_ull(log_hdr + TRX_UNDO_SLOT, slot_addr.encode(), mtr);
+    return slot_addr;
   }
 }
-
 
 /**
   Read the txn undo log header extension information.
@@ -1022,7 +967,7 @@ static ulint txn_undo_segment_reuse(trx_rseg_t *rseg, trx_rsegf_t *rseg_header,
 
     ut_ad(offset == TRX_UNDO_SEG_HDR + TRX_UNDO_SEG_HDR_SIZE);
     ut_ad(slot_addr->is_redo());
-    assert_commit_mark_allocated(*prev_image);
+    ut_ad(prev_image->is_alloced());
   } else {
     /** Reset TRX_UNDO_STATE to TRX_UNDO_CACHED for a background task. */
     mlog_write_ulint(seg_hdr + TRX_UNDO_STATE, TRX_UNDO_CACHED, MLOG_2BYTES,
@@ -1173,9 +1118,8 @@ static void txn_add_node_to_cached_list(trx_rseg_t *rseg, page_t *undo_page,
   /** Phase 1: Reinit the txn undo log segment header page for reuse. */
   rseg_hdr = trx_rsegf_get(rseg->space_id, rseg->page_no, rseg->page_size, mtr);
 
-  offset =
-      txn_undo_segment_reuse(rseg, rseg_hdr, undo_page, slot_no, mtr, 0,
-                             XES_ALLOCATED_NONE, nullptr, nullptr);
+  offset = txn_undo_segment_reuse(rseg, rseg_hdr, undo_page, slot_no, mtr, 0,
+                                  xes_storage_t::v0(), nullptr, nullptr);
   ut_a(offset == 0);
 
   /** Phase 2: Create a memory object for txn undo. */
@@ -1217,8 +1161,8 @@ static dberr_t txn_undo_get_free(trx_t *trx, trx_rseg_t *rseg, ulint type,
   ulint offset;
   fil_addr_t node_addr;
   commit_mark_t prev_image = CMMT_LOST;
-  slot_addr_t slot_addr;
-  uint8 xes_storage = XES_ALLOCATED_V1;
+  slot_addr_t slot_addr(SLOT_PTR_NULL);
+  uint8 xes_storage = xes_storage_t::v1();
 
   ulint slot_no = ULINT_UNDEFINED;
   dberr_t err = DB_SUCCESS;
@@ -1269,7 +1213,7 @@ static dberr_t txn_undo_get_free(trx_t *trx, trx_rseg_t *rseg, ulint type,
 
   ut_ad(offset == TRX_UNDO_SEG_HDR + TRX_UNDO_SEG_HDR_SIZE);
   ut_ad(slot_addr.is_redo());
-  assert_commit_mark_allocated(prev_image);
+  ut_ad(prev_image.is_alloced());
 
   /** Phase 4: Create and init a memory object for txn undo. */
   *undo = trx_undo_mem_create(rseg, slot_no, type, trx_id, xid, page_no, offset,
@@ -1278,8 +1222,7 @@ static dberr_t txn_undo_get_free(trx_t *trx, trx_rseg_t *rseg, ulint type,
   (*undo)->xes_storage = xes_storage;
   ut_ad((*undo)->flag == TRX_UNDO_FLAG_TXN);
 
-  assert_commit_mark_allocated((*undo)->prev_image);
-
+  ut_ad((*undo)->prev_image.is_alloced());
   if (*undo == NULL) {
     err = DB_OUT_OF_MEMORY;
     goto func_exit;
@@ -1398,7 +1341,8 @@ dberr_t trx_always_assign_txn_undo(trx_t *trx){
       But here we didn't allowed for txn undo.
     */
     ut_ad(!(trx_state_eq(trx, TRX_STATE_PREPARED)));
-    assert_txn_desc_initial(trx);
+    ut_ad(trx->txn_desc.is_whole_initial());
+
     err = txn_undo_assign_undo(trx, undo_ptr, TRX_UNDO_TXN);
     undo = undo_ptr->txn_undo;
 
@@ -1417,10 +1361,10 @@ dberr_t trx_always_assign_txn_undo(trx_t *trx){
       trx->txn_desc.assemble_undo_ptr(undo->slot_addr);
       trx_mutex_exit(trx);
 
-      assert_commit_mark_allocated(undo->prev_image);
+      ut_ad(undo->prev_image.is_alloced());
     }
   } else {
-    assert_trx_undo_ptr_allocated(trx);
+    ut_ad(trx->txn_desc.is_slot_alloced());
   }
 
   return err;
@@ -1458,7 +1402,7 @@ static void trx_purge_add_txn_undo_to_history(trx_t *trx,
 
   undo_header = undo_page + undo->hdr_offset;
 
-  trx_undo_hdr_slot_validation(undo_header, mtr);
+  ut_ad(trx_undo_hdr_read_slot(undo_header, mtr).is_validate());
 
   if (undo->state != TRX_UNDO_CACHED) {
     ulint hist_size;
@@ -1514,9 +1458,9 @@ static void trx_purge_add_txn_undo_to_history(trx_t *trx,
   }
 
   /* Update maximum transaction scn for this rollback segment. */
-  assert_trx_commit_mark_allocated(trx);
-  mlog_write_ull(rseg_header + TRX_RSEG_MAX_TRX_SCN, trx->txn_desc.cmmt.scn,
-                 mtr);
+  ut_ad(trx->txn_desc.is_cmmt_alloced());
+  mlog_write_ull(rseg_header + TRX_RSEG_MAX_TRX_SCN,
+                 trx->txn_desc.cmmt.scn, mtr);
 
   /* lizard: TRX_UNDO_TRX_NO is reserved */
   //mlog_write_ull(undo_header + TRX_UNDO_TRX_NO, trx->no, mtr);
@@ -1540,7 +1484,7 @@ static void trx_purge_add_txn_undo_to_history(trx_t *trx,
     rseg->last_del_marks = undo->del_marks;
 
     /** trx->scn must be allocated  */
-    assert_trx_commit_mark_allocated(trx);
+    ut_ad(trx->txn_desc.is_cmmt_alloced());
 
     rseg->last_ommt = trx->txn_desc.cmmt;
   }
@@ -1575,7 +1519,7 @@ void trx_txn_undo_cleanup(trx_t *trx, txn_undo_ptr_t *undo_ptr,
   rseg = undo_ptr->rseg;
 
   ut_ad(mutex_own(&(rseg->mutex)));
-  assert_undo_commit_mark_allocated(undo);
+  ut_ad(undo->cmmt.is_alloced());
 
   trx_purge_add_txn_undo_to_history(trx, undo_ptr, undo_page,
                                     update_rseg_history_len, n_added_logs, mtr);
@@ -1770,7 +1714,7 @@ void txn_purge_segment_to_free_list(trx_rseg_t *rseg, fil_addr_t hdr_addr,
 */
 void trx_write_scn(byte *ptr, const txn_desc_t *txn_desc) {
   ut_ad(ptr && txn_desc);
-  assert_undo_ptr_allocated(txn_desc->undo_ptr);
+  ut_ad(txn_desc->is_slot_alloced());
   trx_write_scn(ptr, txn_desc->cmmt.scn);
 }
 
@@ -1791,7 +1735,7 @@ void trx_write_scn(byte *ptr, scn_t scn) {
 */
 void trx_write_undo_ptr(byte *ptr, const txn_desc_t *txn_desc) {
   ut_ad(ptr && txn_desc);
-  assert_undo_ptr_allocated(txn_desc->undo_ptr);
+  ut_ad(txn_desc->is_slot_alloced());
   trx_write_undo_ptr(ptr, txn_desc->undo_ptr);
 }
 
@@ -1812,7 +1756,7 @@ void trx_write_undo_ptr(byte *ptr, undo_ptr_t undo_ptr) {
 */
 void trx_write_gcn(byte *ptr, const txn_desc_t *txn_desc) {
   ut_ad(ptr && txn_desc);
-  assert_undo_ptr_allocated(txn_desc->undo_ptr);
+  ut_ad(txn_desc->is_slot_alloced());
   trx_write_gcn(ptr, txn_desc->cmmt.gcn);
 }
 
@@ -1886,7 +1830,7 @@ void txn_undo_set_state_at_finish(trx_t *trx, trx_ulogf_t *log_hdr,
   auto txn_undo = trx->rsegs.m_txn.txn_undo;
   ut_ad(trx_is_txn_rseg_assigned(trx) && trx_is_txn_rseg_updated(trx));
 
-  maddr = trx->txn_desc.maddr;
+  maddr = trx->txn_desc.xa_maddr();
 
   /** 1. Set rollback tag if need */
   if (txn_undo->tags_allocated() && is_rollback) {
@@ -1898,7 +1842,7 @@ void txn_undo_set_state_at_finish(trx_t *trx, trx_ulogf_t *log_hdr,
   if (!maddr.is_null()) {
     ut_ad(maddr.is_valid());
     ut_ad(maddr.tid != trx->id &&
-          maddr.slot_ptr != undo_ptr_get_slot(trx->txn_desc.undo_ptr));
+          maddr.slot_ptr != undo_addr_t::decode_slot(trx->txn_desc.undo_ptr));
     txn_undo->allocate_ac_commit();
     mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_STORAGE, txn_undo->xes_storage,
                      MLOG_1BYTE, mtr);
@@ -1927,13 +1871,10 @@ void txn_undo_set_state_at_erase(const txn_cursor_t &txn_cursor, scn_t scn,
   trx_id_t trx_id;
   commit_mark_t cmmt;
   ulint txn_state;
-  slot_addr_t txn_addr;
+  slot_addr_t txn_addr = txn_cursor.txn_addr;
+  ut_a(txn_cursor.trx_id != 0);
 
   mtr_t mtr;
-
-  txn_addr = txn_cursor.txn_addr;
-
-  ut_a(txn_cursor.trx_id != 0);
 
   mtr_start(&mtr);
 
@@ -1973,9 +1914,9 @@ void trx_undo_mem_init_for_txn(trx_rseg_t *rseg, trx_undo_t *undo,
                                page_t *undo_page,
                                const trx_ulogf_t *undo_header, ulint type,
                                uint32_t flag, ulint state, mtr_t *mtr) {
-  assert_commit_mark_initial(undo->cmmt);
-  assert_commit_mark_initial(undo->prev_image);
-  ut_ad(undo->xes_storage == XES_ALLOCATED_NONE);
+  ut_ad(undo->cmmt.is_initial());
+  ut_ad(undo->prev_image.is_initial());
+  ut_ad(undo->xes_storage == xes_storage_t::v0());
   ut_ad(undo->tags == 0);
   ut_ad(undo->pmmt.is_null());
   ut_ad(undo->branch.is_null());
@@ -1984,15 +1925,21 @@ void trx_undo_mem_init_for_txn(trx_rseg_t *rseg, trx_undo_t *undo,
   if (type == TRX_UNDO_TXN) {
     ut_ad(flag & TRX_UNDO_FLAG_TXN);
     ut_ad(state != TRX_UNDO_TO_FREE);
-    trx_undo_hdr_txn_validation(undo_page, undo_header, mtr);
+
+#if defined UNIV_DEBUG
+    /** Confirm the SLOT is valid in undo log header */
+    txn_slot_t txn_slot;
+    trx_undo_hdr_read_txn_slot(undo_page, undo_header, mtr, &txn_slot);
+    ut_ad(txn_slot.is_validate());
+#endif
 
     /* 1. Init SCN, GCN, UTC */
     undo->cmmt = trx_undo_hdr_read_cmmt(undo_header, mtr);
-    undo_commit_mark_validation(undo);
+    ut_ad(undo->is_cmmt_validate());
 
     /* 2. Init prev image. */
     undo->prev_image = txn_undo_hdr_read_prev_cmmt(undo_header, mtr);
-    assert_commit_mark_allocated(undo->prev_image);
+    ut_ad(undo->prev_image.is_alloced());
 
     /** 3. Init xes_storage */
     undo->xes_storage =
@@ -2009,7 +1956,7 @@ void trx_undo_mem_init_for_txn(trx_rseg_t *rseg, trx_undo_t *undo,
       undo->pmmt = txn_undo_hdr_read_pmmt(undo_header, mtr);
       undo->branch = txn_undo_hdr_read_xa_branch(undo_header, mtr);
 
-      undo_proposal_mark_validation(undo);
+      ut_ad(undo->is_pmmt_validate());
     }
 
     if (undo->ac_commit_allocated()) {
@@ -2436,14 +2383,8 @@ void trx_trunc_status(std::vector<komodo::trunc_status_t> &array) {
     }
     undo_space->rsegs()->s_unlock();
 
-    status.oldest_history_utc = hist_cmmt.us;
-    status.oldest_secondary_utc = sec_cmmt.us;
-
-    status.oldest_history_scn = hist_cmmt.scn;
-    status.oldest_secondary_scn = sec_cmmt.scn;
-
-    status.oldest_history_gcn = hist_cmmt.gcn;
-    status.oldest_secondary_gcn = sec_cmmt.gcn;
+    status.oldest_history_cn = {hist_cmmt.scn, hist_cmmt.us, hist_cmmt.gcn};
+    status.oldest_secondary_cn = {sec_cmmt.scn, sec_cmmt.us, sec_cmmt.gcn};
     /***/
     array.push_back(status);
   }
@@ -2459,14 +2400,14 @@ void trx_trunc_status(std::vector<komodo::trunc_status_t> &array) {
 void trx_purge_status(komodo::purge_status_t &status) {
   status.history_length = trx_sys->rseg_history_len.load();
 
-  status.current_scn = gcs_load_scn();
-  status.current_gcn = gcs_load_gcn();
+  status.current_cn = {gcs_load_scn(), (utc_t)ut_time_system_us(),
+                       gcs_load_gcn()};
 
-  status.purged_scn = purge_sys->purged_scn.load();
-  status.purged_gcn = purge_sys->purged_gcn.get();
+  commit_order_t purged = gcs_clean_purged_position();
+  status.purged_cn = {purged.scn, purged.us, purged.gcn};
 
-  status.erased_scn = erase_sys->erased_scn.load();
-  status.erased_gcn = erase_sys->erased_gcn.get();
+  commit_order_t erased = gcs_clean_erased_position();
+  status.erased_cn = {erased.scn, erased.us, erased.gcn};
 }
 
 }  // namespace lizard

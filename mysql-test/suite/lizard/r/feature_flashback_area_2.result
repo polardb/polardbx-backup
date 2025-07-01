@@ -26,6 +26,7 @@ Lizard_flashback_area_query_cnt	0
 === test flashback to purged data ===
 set @past_timestamp = (select now());
 update bar set c2 = 3 where c1 = 1;
+SET GLOBAL innodb_purge_run_now=ON;
 select * from bar as of timestamp @past_timestamp;
 ERROR HY000: Snapshot too old
 select c1 from bar as of timestamp @past_timestamp force index(c2) where c2 = 1;
@@ -34,6 +35,7 @@ ERROR HY000: Snapshot too old
 === test flashback to purged data via flashback area ===
 set @past_timestamp = (select now());
 update bar set c2 = 4 where c1 = 1;
+SET GLOBAL innodb_purge_run_now=ON;
 set query_via_flashback_area = 1;
 select * from bar as of timestamp @past_timestamp;
 c1	c2
@@ -54,6 +56,7 @@ Lizard_flashback_area_query_cnt	2
 set global innodb_txn_retention = 0;
 set @past_timestamp = (select now());
 update bar set c2 = 5 where c1 = 1;
+SET GLOBAL innodb_purge_run_now=ON;
 set query_via_flashback_area = 1;
 select * from bar as of timestamp @past_timestamp;
 ERROR HY000: Snapshot too old

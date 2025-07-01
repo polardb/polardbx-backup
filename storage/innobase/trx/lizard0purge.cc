@@ -31,14 +31,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
  *******************************************************/
 
 #include "lizard0purge.h"
-#include "lizard0scn.h"
-#include "lizard0gcs.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0dbg.h"
-#include "lizard0row.h"
-#include "lizard0undo.h"
 #include "lizard0erase.h"
+#include "lizard0gcs.h"
+#include "lizard0gcs0scn.h"
+#include "lizard0row.h"
 #include "lizard0row0gpp.h"
-
+#include "lizard0undo.h"
 
 #include "mtr0log.h"
 #include "trx0purge.h"
@@ -219,20 +219,18 @@ void trx_purge_add_rsegs(commit_mark_t &cmmt, TxnUndoRsegs *elem) {
   mutex_exit(&purge_sys->pq_mutex);
 }
 
-
-
 /**
   Initialize / reload purged_scn from purge_sys->purge_heap
 
   @retval              a valid scn if found, or PURGED_SCN_INVALID if in
                        "srv_force_recovery >= SRV_FORCE_NO_UNDO_LOG_SCAN"
 */
-scn_t trx_purge_reload_purged_scn() {
+scn_t trx_purge_boot_purged_scn() {
   scn_t min_history_scn;
   /** If undo log scan is forbidden, purge_sys->purged_scn can't get a valid
   value */
   if (srv_force_recovery >= SRV_FORCE_NO_UNDO_LOG_SCAN) {
-    return PURGED_SCN_INVALID;
+    return SCN_NULL;
   }
 
   ut_ad(purge_sys);
@@ -245,31 +243,6 @@ scn_t trx_purge_reload_purged_scn() {
   }
 
   return min_history_scn;
-}
-
-/**
-  Set purged_scn in purge sys
-
-  @param[in]    txn_scn     purged scn
-*/
-void trx_purge_set_purged_scn(scn_t txn_scn) {
-  /* It's safe because there is purge coordinator thread and server
-  starting thread updating it. */
-  purge_sys->purged_scn.store(txn_scn);
-}
-
-/**
-  precheck if txn of the row is purged, without really reading txn
-
-  @param[in]    txn_rec     the current row to be checked
-
-  @retval       bool        true if the corresponding txn has been purged
-*/
-bool txn_rec_is_purged_by_precheck(const txn_rec_t *txn_rec) {
-  if (txn_rec->is_committed()) {
-    return (txn_rec->scn <= purge_sys->purged_scn);
-  }
-  return false;
 }
 
 void trx_purge_add_sp_list(trx_rseg_t *rseg, trx_rsegf_t *rseg_hdr,
@@ -343,6 +316,7 @@ void trx_purge_migrate_last_log(trx_rseg_t *rseg, fil_addr_t hdr_addr) {
   mtr_commit(&mtr);
 }
 
+#ifdef UNIV_DEBUG
 /**
   Validate all transactions whose SCN > purged_scn is always unpurged.
 
@@ -363,18 +337,21 @@ bool purged_scn_validation() {
 
   ut_ad(mutex_own(&purge_sys->pq_mutex));
 
-  ut_a(purge_sys->purged_scn.load() != PURGED_SCN_INVALID);
+  ut_a(gcs_clean_purged_scn() != SCN_NULL);
 
   if (!purge_sys->purge_heap->empty()) {
     top_scn = purge_sys->purge_heap->top().get_scn();
-    ret = (purge_sys->purged_scn <= top_scn);
+    ret = (gcs_clean_purged_scn() <= top_scn);
   } else {
-    ret = (purge_sys->purged_scn.load() <= gcs_load_min_safe_scn());
+    // purge validation always uses accurate min safe scn
+     ret = (gcs_clean_purged_scn() <= gcs_traverse_min_safe_scn());
   }
   ut_ad(ret);
 
   return ret;
 }
+
+#endif
 
 void trx_purge_start_history() {
   que_thr_t *thr = nullptr;

@@ -2645,9 +2645,10 @@ bool btr_cur_open_at_rnd_pos(dict_index_t *index, /*!< in: index */
       if the table is non-temporary, txn undo must be assigned.
       else txn undo must not be assigned. */
       if (!index->table->is_temporary()) {
-        assert_txn_desc_allocated(thr_get_trx(thr));
+        ut_ad(thr_get_trx(thr)->txn_desc.is_slot_alloced());
+        ut_ad(thr_get_trx(thr)->txn_desc.is_cmmt_initial());
       } else {
-        assert_txn_desc_initial(thr_get_trx(thr));
+        ut_ad(thr_get_trx(thr)->txn_desc.is_whole_initial());
       }
     }
 
@@ -3559,8 +3560,7 @@ dberr_t btr_cur_update_in_place(ulint flags, const txn_layout_t &layout,
 
   if (thr) {
     trx = thr_get_trx(thr);
-    txn_rec = {trx->id, trx->txn_desc.cmmt.scn, trx->txn_desc.undo_ptr,
-               trx->txn_desc.cmmt.gcn};
+    txn_rec.copy_from_txn_desc(trx);
   } else {
     /** We found a case: update innodb_dynamic_metadata, flags will be
     set as BTR_KEEP_SYS_FLAG | ... , and trx is NULL. flags will also
@@ -4554,10 +4554,7 @@ dberr_t btr_cur_del_mark_set_clust_rec(
   }
 
   trx = thr_get_trx(thr);
-  txn_rec.trx_id = trx->id;
-  txn_rec.scn = trx->txn_desc.cmmt.scn;
-  txn_rec.undo_ptr = trx->txn_desc.undo_ptr;
-  txn_rec.gcn = trx->txn_desc.cmmt.gcn;
+  txn_rec.copy_from_txn_desc(trx);
 
   /* This function must not be invoked during rollback
   (of a TRX_STATE_PREPARE transaction or otherwise). */
@@ -4706,8 +4703,7 @@ dberr_t btr_cur_del_mark_set_sec_rec(
     ut_ad(trx_state_eq(trx, TRX_STATE_ACTIVE));
     ut_a(val == true); /* val must be true for panda. */
     trx_id = trx->id;
-    txn_rec = {trx->id, trx->txn_desc.cmmt.scn, trx->txn_desc.undo_ptr,
-               trx->txn_desc.cmmt.gcn};
+    txn_rec.copy_from_txn_desc(trx);
     row_upd_rec_sys_fields(rec, page_zip, index, offsets, trx, roll_ptr);
 
     lizard::row_upd_rec_txn_fields(rec, page_zip, index, offsets, layout,

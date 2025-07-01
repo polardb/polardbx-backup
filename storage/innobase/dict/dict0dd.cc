@@ -3588,9 +3588,8 @@ static void dd_write_index(dd::Object_id dd_space_id, Index *dd_index,
   p.set(dd_index_key_strings[DD_INDEX_SPACE_ID], index->space);
   p.set(dd_index_key_strings[DD_TABLE_ID], index->table->id);
   p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page_no());
-  dd_index_set_se_private_for_system_cols(
-      dd_index, index->trx_id,
-      txn_info_t{index->txn.scn, index->txn.uba, index->txn.gcn});
+  dd_index_set_se_private_for_system_cols(dd_index, index->trx_id,
+                                          txn_info_t(index->txn));
   p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], index->page_type());
 
   dd::Properties &options = dd_index->options();

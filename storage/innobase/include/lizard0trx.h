@@ -35,14 +35,46 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "trx0types.h"
 
+#include "lizard0cmmt0cache.h"
+#include "lizard0txn0rec.h"
 #include "lizard0undo0types.h"
 
 namespace lizard {
+
 constexpr trx_id_t TRX_ID_FAKE_FOR_RLOG_INS = 1;
 
-/** Alloc & release cleanout cursors. */
-extern void alloc_commit_cleanout(trx_t *trx);
-extern void release_commit_cleanout(trx_t *trx);
+/** Alloc cleanout cursors. */
+extern void trx_cleanout_alloc(trx_t *trx);
+
+/** Free cleanout cursors. */
+extern void trx_cleanout_free(trx_t *trx);
+
+/** Load min active trx id which is cached within trx struct. */
+extern trx_id_t trx_load_min_active_tid(const trx_t *trx);
+
+/** Search from cache and overwrite the txn rec
+ *
+ * @param[in/out]   txn rec
+ * @param[in/out]   txn lookup status
+ *
+ * @retval          cache hit or not */
+extern bool trx_ccache_find(const trx_t *trx, txn_rec_t *txn_rec,
+                            txn_status_t *txn_status);
+
+/** Cache Commit Number if txn_rec was looked up.
+ *
+ * @param[in]	txn rec info that looked up
+ * @param[in]	txn status */
+extern void trx_ccache_insert(trx_t *trx, const txn_rec_t &txn_rec,
+                              const txn_status_t &status);
+/** Cache Commit Number after trx commit.
+ *
+ * @param[in]	Committed trx
+ * @param[in]	Allocated commit number  */
+extern void trx_ccache_insert(const trx_t *trx, bool serialised);
+
+/** Get the number of tcn entries for thread local. */
+extern ulint thread_calc_ccache_entries();
 
 }  // namespace lizard
 

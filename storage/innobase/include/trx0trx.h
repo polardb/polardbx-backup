@@ -58,9 +58,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "srv0srv.h"
 
 #include "lizard0gp0types.h"
-#include "lizard0read0read.h"
+#include "lizard0gcs0read.h"
 #include "lizard0read0xa.h"
-#include "lizard0tcn.h"
 #include "lizard0trx.h"
 #include "lizard0undo0types.h"
 
@@ -389,6 +388,8 @@ Check if redo/noredo rseg is modified for insert/update.
 @param[in] trx          Transaction to check */
 static inline bool trx_is_rseg_updated(const trx_t *trx);
 #endif /* !UNIV_HOTBACKUP */
+
+static inline std::string trx_get_xid_for_print(const trx_t *trx);
 
 typedef std::vector<ib_lock_t *, ut::allocator<ib_lock_t *>> lock_pool_t;
 
@@ -1196,6 +1197,10 @@ struct trx_t {
 
   /** Cache a min active trx id locally. */
   std::atomic<trx_id_t> min_active_tid{0};
+
+  int tid_shard_no;
+
+  lizard::Plain_ccache *ccache;
 };
 
 #ifndef UNIV_HOTBACKUP

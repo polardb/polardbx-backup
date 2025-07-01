@@ -68,11 +68,11 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "my_aes.h"
 #include "my_dbug.h"
 
+#include "lizard0btr0btr.h"
+#include "lizard0cmmt0types.h"
 #include "lizard0fil0types.h"
 #include "lizard0row.h"
-#include "lizard0scn.h"
 #include "lizard0undo.h"
-#include "lizard0btr0btr.h"
 
 extern bool lower_case_file_system;
 
@@ -2458,7 +2458,8 @@ dberr_t PageConverter::adjust_transactional_record(
     });
 
     if (!index->table->is_temporary()) {
-      assert_txn_desc_allocated(m_trx);
+      ut_ad(m_trx->txn_desc.is_slot_alloced());
+      ut_ad(m_trx->txn_desc.is_cmmt_initial());
       lizard::row_upd_rec_txn_fields(rec, m_page_zip_ptr, index, m_offsets,
                                      layout, &m_trx->txn_desc);
     } else {
