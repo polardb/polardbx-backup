@@ -51,6 +51,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0trx.h"
 #include "trx0undo.h"
 
+#include "lizard0log.h"
 #include "lizard0row0uins.h"
 #include "lizard0row0undo.h"
 #include "lizard0trx0rec.h"

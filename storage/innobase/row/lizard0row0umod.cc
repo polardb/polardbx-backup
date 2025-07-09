@@ -247,7 +247,8 @@ namespace lizard {
       node->new_trx_id) {
     /* The record must have been purged and then replaced
     with a different one. */
-    return (DB_SUCCESS);
+    err = DB_SUCCESS;
+    goto func_exit;
   }
 
   /* We are about to remove an old, delete-marked version of the
@@ -298,6 +299,7 @@ func_exit:
     ut_ad(err == DB_SUCCESS || err == DB_OUT_OF_FILE_SPACE);
   }
   if (err == DB_SUCCESS && node->rec_type == TRX_UNDO_UPD_DEL_REC) {
+    DEBUG_SYNC(current_thd, "before_row_undo_mod_remove_panda_rec");
     err = row_undo_mod_remove_panda_rec_low(BTR_MODIFY_LEAF, index, node);
     if (err != DB_SUCCESS) {
       err = row_undo_mod_remove_panda_rec_low(

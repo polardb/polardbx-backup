@@ -56,6 +56,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "lizard0btr0cur.h"
 #include "lizard0dbg.h"
+#include "lizard0log.h"
 #include "lizard0row.h"
 #include "lizard0row0umod.h"
 #include "lizard0row0undo.h"

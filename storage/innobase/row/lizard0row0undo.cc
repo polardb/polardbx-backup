@@ -59,9 +59,10 @@ bool row_undo_reposition_panda_pcur(ulint mode, dict_index_t *index,
       node->pcur.store_position(mtr);
     }
   }
-  if (!found) {
-    node->pcur.close();
-  }
+  // pcursor will be closed collectively at the end of the rollback.
+  // if (!found) {
+  //   node->pcur.close();
+  // }
   node->found_panda = found;
   return found;
 }
