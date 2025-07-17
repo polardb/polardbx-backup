@@ -39,6 +39,7 @@ diff -B -u <( ( ( cd $dir1; find . | grep -Ev $ign_list )
 ./ca.pem
 ./client-cert.pem
 ./client-key.pem
+./consensus.meta
 ./mysqld1.err
 ./private_key.pem
 ./public_key.pem
@@ -75,6 +76,7 @@ diff -B -u <( ( ( cd $dir1; find . | grep -Ev $ign_list )
 ./ca.pem
 ./client-cert.pem
 ./client-key.pem
+./consensus.meta
 ./mysqld1.err
 ./private_key.pem
 ./public_key.pem

@@ -2,9 +2,11 @@
 
 mysqld_additional_args="--enable_polarx_rpc=0 --loose_enable_consensus=0"
 
-backup_folder=${topdir}/backup
+backup_folder=${topdir}/backup_recover_from_old_uk_data
 rm -rf ${backup_folder}
 mkdir ${backup_folder}
+
+WITHOUT_CHANGE_XPAXOS_PORT=1
 
 start_server ${mysqld_additional_args}
 
@@ -29,3 +31,4 @@ if [ "$checksum1" != "$checksum2" ]; then
 fi
 
 rm -rf ${backup_folder}
+WITHOUT_CHANGE_XPAXOS_PORT=

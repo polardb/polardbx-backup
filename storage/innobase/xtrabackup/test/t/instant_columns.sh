@@ -10,7 +10,7 @@ fi
 function run_instant_test()
 {
   expect_failure=$1
-  backup_folder=${topdir}/backup
+  backup_folder=${topdir}/backup_instant_columns
   mkdir ${backup_folder}
   start_server
 

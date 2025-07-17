@@ -98,7 +98,7 @@ function call_mysql_change_xpaxos_port()
         --core-file \
         --cluster-force-change-meta=on "
 
-        if ! ${CHANGE_XPAXOS_PORT_CMD} ${MYSQLD_EXTRA_ARGS}
+        if ! ${CHANGE_XPAXOS_PORT_CMD} ${MYSQLD_EXTRA_ARGS} $*
         then
             vlog "mysql_change_xpaxos_port failed. Server log (if exists):"
             vlog "----------------"
@@ -463,8 +463,12 @@ EOF
             fi
             new_instance=yes
         else
-            vlog "Force change cluster_info becuase in-use xpaxos port "
-            call_mysql_change_xpaxos_port
+            if [ -z "${WITHOUT_CHANGE_XPAXOS_PORT:-}" ]; then
+                vlog "Force change cluster_info becuase in-use xpaxos port "
+                call_mysql_change_xpaxos_port $*
+            else
+                vlog "Skip change cluster_info because WITHOUT_CHANGE_XPAXOS_PORT is set"
+            fi
         fi
 
         # Start the server
