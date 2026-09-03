@@ -9,7 +9,7 @@ select @@innodb_default_row_format;
 dynamic
 # Check mysql.dd_properties
 SET DEBUG='+d,skip_dd_table_access_check';
-SELECT SUBSTRING_INDEX(SUBSTRING_INDEX('gcn=4;id=1;page_type=17855;root=4;scn=4;space_id=4294967294;table_id=1;trx_id=0;uba=9223372036854841340;', 'page_type=', -1), ';', 1) as page_type;
+SELECT SUBSTRING_INDEX(SUBSTRING_INDEX('gcn=4;id=1;page_dict_capacity=0;page_type=17855;root=4;scn=4;space_id=4294967294;table_id=1;trx_id=0;uba=9223372036854841340;', 'page_type=', -1), ';', 1) as page_type;
 page_type
 17855
 SET DEBUG='-d,skip_dd_table_access_check';

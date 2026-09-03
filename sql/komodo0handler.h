@@ -117,6 +117,7 @@ typedef scn_t (*load_scn_t)();
 typedef bool (*snapshot_scn_too_old_t)(scn_t scn, bool flashback_area);
 typedef bool (*snapshot_gcn_too_old_t)(gcn_t gcn, bool flashback_area);
 typedef void (*set_gcn_if_bigger_t)(gcn_t gcn);
+typedef void (*undo_retention_update_gcn_t)(gcn_t gcn);
 
 typedef bool (*start_trx_for_xa_t)(handlerton *hton, THD *thd, bool rw);
 typedef bool (*assign_slot_for_xa_t)(THD *thd, slot_ptr_t *slot_ptr,
@@ -172,5 +173,6 @@ struct handlerton_ext {
   flush_gpp_stat_t flush_gpp_stat;
   flush_cleanout_stat_t flush_cleanout_stat;
   trx_slot_check_retention_t trx_slot_check_retention;
+  undo_retention_update_gcn_t undo_retention_update_gcn;
 };
 #endif

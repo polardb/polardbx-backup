@@ -1,6 +1,7 @@
 /*****************************************************************************
 
-Copyright (c) 2005, 2022, Oracle and/or its affiliates. Copyright (c) 2023, 2024, Alibaba and/or its affiliates.
+Copyright (c) 2005, 2022, Oracle and/or its affiliates. Copyright (c) 2023,
+2024, Alibaba and/or its affiliates.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -127,7 +128,9 @@ static const Alter_inplace_info::HA_ALTER_FLAGS INNOBASE_ALTER_REBUILD =
     Alter_inplace_info::DROP_STORED_COLUMN |
     Alter_inplace_info::ADD_STORED_BASE_COLUMN
     /* ADD_STORED_BASE_COLUMN needs to check innobase_need_rebuild() */
-    | Alter_inplace_info::RECREATE_TABLE;
+    | Alter_inplace_info::RECREATE_TABLE
+    /* ALTER_COLUMN_EQUAL_PACK_LENGTH in SPC INDEX need rebuild. */
+    | Alter_inplace_info::ALTER_COLUMN_EQUAL_PACK_IN_SPC;
 
 /** Operations that require changes to data */
 static const Alter_inplace_info::HA_ALTER_FLAGS INNOBASE_ALTER_DATA =
@@ -416,6 +419,9 @@ static UNIV_COLD void my_error_innodb(
       my_error(ER_TABLESPACE_EXISTS, MYF(0), table);
       break;
 
+    case DB_SPC_ENCODE_FAILED:
+      my_error(ER_SPC_ENCODE_FAILED, MYF(0));
+      break;
 #ifdef UNIV_DEBUG
     case DB_SUCCESS:
     case DB_DUPLICATE_KEY:
@@ -2264,13 +2270,14 @@ static void innobase_col_to_mysql(
 @param[in] rec Record
 @param[in] index Index
 @param[in] offsets rec_get_offsets( rec, index, ...) */
-void innobase_rec_to_mysql(struct TABLE *table, const rec_t *rec,
-                           const dict_index_t *index, const ulint *offsets) {
+void innobase_rec_to_mysql(struct TABLE *table, const Slice *slc,
+                           const dict_index_t *index) {
   uint n_fields = table->s->fields;
 
   ut_ad(n_fields ==
         dict_table_get_n_tot_u_cols(index->table) -
             DICT_TF2_FLAG_IS_SET(index->table, DICT_TF2_FTS_HAS_DOC_ID));
+  ut_ad(slc->is_positioned(index));
 
   for (uint i = 0; i < n_fields; i++) {
     Field *field = table->field[i];
@@ -2282,13 +2289,15 @@ void innobase_rec_to_mysql(struct TABLE *table, const rec_t *rec,
 
     ipos = index->get_col_pos(i, true, false);
 
-    if (ipos == ULINT_UNDEFINED || rec_offs_nth_extern(index, offsets, ipos)) {
+    if (ipos == ULINT_UNDEFINED ||
+        rec_offs_nth_extern(index, slc->offsets(), ipos)) {
     null_field:
       field->set_null();
       continue;
     }
 
-    ifield = rec_get_nth_field_instant(rec, offsets, ipos, index, &ilen);
+    ifield =
+        const_cast<Slice *>(slc)->get_nth_field_instant(index, ipos, &ilen);
 
     /* Assign the NULL flag */
     if (ilen == UNIV_SQL_NULL) {
@@ -4932,7 +4941,7 @@ template <typename Table>
     }
 
     komodo::Dict_index_hint index_hint{&index_defs[a].m_se_attrs,
-                                     ha_alter_info->var_options};
+                                       ha_alter_info->var_options};
     ctx->add_index[a] = ddl::create_index(ctx->trx, ctx->new_table,
                                           &index_defs[a], add_v, &index_hint);
 
@@ -8809,9 +8818,10 @@ class alter_part_add : public alter_part {
 
     bool inherit_metadata = dd_table_has_instant_cols(part_table) ||
                             m_ha_alter_info->var_options->should_inherit();
-    int error = create(inherit_metadata ? &part_table : nullptr, part_name,
-                       new_part, altered_table, m_tablespace, m_file_per_table,
-                       m_autoinc, autoextend_size, m_ha_alter_info->var_options);
+    int error =
+        create(inherit_metadata ? &part_table : nullptr, part_name, new_part,
+               altered_table, m_tablespace, m_file_per_table, m_autoinc,
+               autoextend_size, m_ha_alter_info->var_options);
 
     if (error == 0 && alter_parts::need_copy(m_ha_alter_info)) {
       /* If partition belongs to table with instant columns, copy instant

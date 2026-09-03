@@ -85,11 +85,12 @@ bool opt_enable_binlog_wait_if_full = false;
 ulonglong opt_import_tablespace_iterator_interval_ms =
     DEFAULT_IMPORT_TABLESPACE_ITERATOR_INTERVAL;
 
-namespace lizard {
+namespace komodo {
 SHOW_COMP_OPTION have_xa_prepare_with_trx_slot;
 SHOW_COMP_OPTION have_xa_async_commit;
 SHOW_COMP_OPTION have_xa_find_by_xid_with_hint;
-}  // namespace lizard
+SHOW_COMP_OPTION have_xa_advance_retention_gcn;
+}  // namespace komodo
 
 /**
   Output the latest build info for the MYSQLD binary.
@@ -472,7 +473,7 @@ static Sys_var_bool Sys_opt_outline_enabled(
     "opt_outline_enabled",
     "When this option is enabled,"
     "it will invoke statement outline when execute sql",
-    GLOBAL_VAR(im::opt_outline_enabled), CMD_LINE(OPT_ARG), DEFAULT(true),
+    GLOBAL_VAR(im::opt_outline_enabled), CMD_LINE(OPT_ARG), DEFAULT(false),
     NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
 
 static Sys_var_bool Sys_outline_allowed_sql_digest_truncate(
@@ -678,19 +679,25 @@ static Sys_var_bool Sys_enable_writeset_tracking_for_ipk(
 
 static Sys_var_have Sys_have_xa_prepare_with_trx_slot(
     "have_xa_prepare_with_trx_slot", "have_xa_prepare_with_trx_slot",
-    READ_ONLY NON_PERSIST GLOBAL_VAR(lizard::have_xa_prepare_with_trx_slot),
+    READ_ONLY NON_PERSIST GLOBAL_VAR(komodo::have_xa_prepare_with_trx_slot),
     NO_CMD_LINE, NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr),
     ON_UPDATE(nullptr), DEPRECATED_VAR(""));
 
 static Sys_var_have Sys_have_xa_async_commit(
     "have_xa_async_commit", "have_xa_async_commit",
-    READ_ONLY NON_PERSIST GLOBAL_VAR(lizard::have_xa_async_commit), NO_CMD_LINE,
+    READ_ONLY NON_PERSIST GLOBAL_VAR(komodo::have_xa_async_commit), NO_CMD_LINE,
     NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr), ON_UPDATE(nullptr),
     DEPRECATED_VAR(""));
 
 static Sys_var_have Sys_have_xa_find_by_xid_with_hint(
     "have_xa_find_by_xid_with_hint", "have_xa_find_by_xid_with_hint",
-    READ_ONLY NON_PERSIST GLOBAL_VAR(lizard::have_xa_find_by_xid_with_hint),
+    READ_ONLY NON_PERSIST GLOBAL_VAR(komodo::have_xa_find_by_xid_with_hint),
+    NO_CMD_LINE, NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr),
+    ON_UPDATE(nullptr), DEPRECATED_VAR(""));
+
+static Sys_var_have Sys_have_xa_advance_retention_gcn(
+    "have_xa_advance_retention_gcn", "have_xa_advance_retention_gcn",
+    READ_ONLY NON_PERSIST GLOBAL_VAR(komodo::have_xa_advance_retention_gcn),
     NO_CMD_LINE, NO_MUTEX_GUARD, NOT_IN_BINLOG, ON_CHECK(nullptr),
     ON_UPDATE(nullptr), DEPRECATED_VAR(""));
 
@@ -807,5 +814,17 @@ static Sys_var_bool Sys_hotspot_for_autocommit(
 static Sys_var_bool Sys_opt_index_format_panda_enabled(
     "opt_index_format_panda_enabled", "try to use panda format on unique key ",
     SESSION_VAR(opt_index_format_panda_enabled), CMD_LINE(OPT_ARG),
+    DEFAULT(false), NO_MUTEX_GUARD, IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
+
+static Sys_var_bool Sys_opt_index_format_hippo_enabled(
+    "opt_index_format_hippo_enabled",
+    "try to use panda format v2.0 on non-unique secondary index",
+    SESSION_VAR(opt_index_format_hippo_enabled), CMD_LINE(OPT_ARG),
+    DEFAULT(false), NO_MUTEX_GUARD, IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
+
+static Sys_var_bool Sys_opt_index_format_spc_enabled(
+    "opt_index_format_spc_enabled",
+    "try to use prefix compression format on secondary index ",
+    SESSION_VAR(opt_index_format_spc_enabled), CMD_LINE(OPT_ARG),
     DEFAULT(false), NO_MUTEX_GUARD, IN_BINLOG, ON_CHECK(0), ON_UPDATE(0));
 

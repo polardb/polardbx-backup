@@ -42,13 +42,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0gcs.h"
 #include "lizard0undo.h"
 
+#include "sql/mysqld.h"
 #include "sql/transaction/komodo0snapshot.h"
 #include "lizard0txn0rec.h"
 #include "lizard0xa.h"
 
 #ifdef UNIV_PFS_MUTEX
 /* Vision container list mutex key */
-mysql_pfs_key_t lizard_vision_list_mutex_key;
+mysql_pfs_key_t mvcc_list_mutex_key;
 #endif
 
 namespace lizard {
@@ -88,12 +89,12 @@ void Vision::reset() {
   m_xa_vision.reset();
 }
 
-CVision::VisionList::VisionList() {
-  mutex_create(LATCH_ID_LIZARD_VISION_LIST, &m_mutex);
+MVCC::VisionList::VisionList() {
+  mutex_create(LATCH_ID_MVCC_LIST, &m_mutex);
   UT_LIST_INIT(m_vision_list);
 }
 
-CVision::VisionList::~VisionList() {
+MVCC::VisionList::~VisionList() {
   mutex_free(&m_mutex);
   ut_ad(UT_LIST_GET_LEN(m_vision_list) == 0);
 }
@@ -103,7 +104,7 @@ CVision::VisionList::~VisionList() {
 
   @param[in]  the element will be added
 */
-void CVision::VisionList::add_element(Vision *vision) {
+void MVCC::VisionList::add_element(Vision *vision) {
   ut_ad(!m_mutex.is_owned());
   ut_ad(!vision->m_active);
 
@@ -119,7 +120,7 @@ void CVision::VisionList::add_element(Vision *vision) {
 
   @param[in]  the element will be released
 */
-void CVision::VisionList::remove_element(Vision *vision) {
+void MVCC::VisionList::remove_element(Vision *vision) {
   ut_ad(!m_mutex.is_owned());
   ut_ad(vision->m_list_idx != VISION_LIST_IDX_NULL);
   ut_ad(vision->m_active);
@@ -136,7 +137,7 @@ void CVision::VisionList::remove_element(Vision *vision) {
   @retval     the first element of the list,
               SCN_NULL if the list is empty
 */
-scn_t CVision::VisionList::first_element_scn() {
+scn_t MVCC::VisionList::first_element_scn() {
   Vision *element = nullptr;
   scn_t scn;
 
@@ -148,7 +149,7 @@ scn_t CVision::VisionList::first_element_scn() {
   return scn;
 }
 
-CVision::CVision(ulint _n_lists)
+MVCC::MVCC(ulint _n_lists)
     : m_n_lists(_n_lists),
       m_counter(0),
       m_size(0),
@@ -162,11 +163,11 @@ CVision::CVision(ulint _n_lists)
 
   @param[in]		the transaction to assign vision
 */
-void CVision::vision_open(trx_t *trx) {
-  ut_ad(trx->id != TRX_ID_MAX);
+void MVCC::vision_open(Vision *vision, trx_id_t creator_trx_id) {
+  ut_ad(inited());
+  ut_ad(creator_trx_id != TRX_ID_MAX);
 
-  auto vision = &trx->vision;
-  vision->m_creator_trx_id = trx->id;
+  vision->m_creator_trx_id = creator_trx_id;
   vision->m_up_limit_id = gcs_load_min_active_tid();
 
   ulint idx = m_counter.fetch_add(1);
@@ -176,15 +177,6 @@ void CVision::vision_open(trx_t *trx) {
   m_size.fetch_add(1);
 
   vision->m_list_idx = idx;
-
-  /** Verify commit snapshot module correctness. */
-  if (srv_vision_use_commit_snapshot_debug) {
-    komodo::Snapshot_scn_vision v(vision->snapshot_scn(), 0);
-    vision->m_up_limit_id = gcs_search_up_limit_tid<komodo::Snapshot_scn_vision>(&v);
-  }
-
-  /* Cache min active tid. */
-  trx->min_active_tid.store(vision->m_up_limit_id);
 }
 
 /**
@@ -192,7 +184,7 @@ void CVision::vision_open(trx_t *trx) {
 
   @param[in]		the element will be released
 */
-void CVision::vision_release(Vision *vision) {
+void MVCC::vision_release(Vision *vision) {
   ut_ad(vision != nullptr);
   ut_ad(vision->m_list_idx < m_n_lists);
 
@@ -205,21 +197,12 @@ void CVision::vision_release(Vision *vision) {
 }
 
 /**
-  Get the earliest undestructed element. A exclusive lock will be holded.
+  Get the earliest vision, return newest scn if not exist.
 
-  @param[out]		the earliest entry undestructed element
+  @retval	earliest vision snapshot scn.
 */
-void CVision::clone_oldest_vision(
-    Vision *vision IF_DEBUG(, bool enable_traverse)) {
-  ut_ad(vision && vision->m_list_idx == VISION_LIST_IDX_NULL);
-  ut_ad(vision->m_active == false);
-
-#ifdef UNIV_DEBUG
-  scn_t oldest_scn =
-      enable_traverse ? gcs_traverse_min_safe_scn() : gcs_load_min_safe_scn();
-#else
-  scn_t oldest_scn = gcs_load_min_safe_scn();
-#endif
+scn_t MVCC::clone_oldest_vision() {
+  scn_t oldest_scn = gcs_load_scn();
 
   for (ulint i = 0; i < m_n_lists; i++) {
     scn_t first_scn = m_lists[i].first_element_scn();
@@ -227,18 +210,7 @@ void CVision::clone_oldest_vision(
       oldest_scn = std::min(oldest_scn, first_scn);
     }
   }
-
-  /* Update to block purging transaction till GTID is persisted. */
-  auto &gtid_persistor = clone_sys->get_gtid_persistor();
-  auto gtid_oldest_trxscn = gtid_persistor.get_oldest_trx_scn();
-  oldest_scn = std::min(oldest_scn, gtid_oldest_trxscn);
-
-  vision->m_snapshot_scn = oldest_scn;
-  ut_ad(vision->m_snapshot_scn <= gcs_load_scn());
-
-  /** This vision didn't put into list */
-  vision->m_list_idx = VISION_LIST_IDX_NULL;
-  vision->m_active = false;
+  return oldest_scn;
 }
 
 /**
@@ -246,7 +218,7 @@ void CVision::clone_oldest_vision(
 
   @retval       total size of all active vision
 */
-ulint CVision::size() const {
+ulint MVCC::size() const {
   /**
     We don't want to hold all mutexs to acquire the accurate values,
     becase there all three locathions calling the function:
@@ -349,9 +321,17 @@ void Vision::xa_refresh(trx_t *trx) {
   }
 }
 
+void Shadow_view::activate(
+    komodo::Snapshot_automatic_gcn_vision *snapshot_vision) {
+  snapshot_vision->m_scn = m_vision.snapshot_scn();
+  snapshot_vision->m_gcn = m_gcn;
+  snapshot_vision->m_up_limit_tid = m_up_limit_id;
+}
+
 }  // namespace lizard
 
 namespace komodo {
+
 /**
   Judge visible by txn relation info.
 
@@ -432,7 +412,7 @@ bool Snapshot_automatic_gcn_vision::modification_visible(void *txn_rec) const {
         /** Case 4: If the record is generate by local trx, the the visibility
         judgment of the local read depends entirely on the local commit
         number (SCN).*/
-        return rec->scn <= m_current_scn;
+        return rec->scn <= m_scn;
       } else {
         /** Case 5: If a single-shard read query two branchs of a global
         transaction, then the two branchs shoud share a commit state. */
@@ -472,6 +452,43 @@ bool Snapshot_automatic_gcn_vision::modification_visible_by_share_cn(
     ut_a(!ref_txn_rec.is_slave());
     ut_a(ref_txn_rec.is_committed());
     return modification_visible(&ref_txn_rec);
+  }
+}
+
+void Snapshot_automatic_gcn_vision::delay_activate(trx_t *trx) {
+  lizard::Shadow_view *shadow = &trx->shadow_view;
+
+  ut_ad(!srv_read_only_mode);
+
+  if (!shadow->is_active()) {
+    trx_assign_shadow_read_view(trx);
+
+    ut_ad(m_scn == SCN_NULL && m_gcn == GCN_NULL);
+    shadow->activate(this);
+  } else if (m_gcn == GCN_NULL) {
+    /** inherit */
+    shadow->activate(this);
+  } else {
+    ut_ad(m_scn == shadow->snapshot_scn());
+    ut_ad(m_up_limit_tid == shadow->up_limit_tid());
+    ut_ad(m_gcn == shadow->gcn());
+  }
+
+  ut_ad(m_scn != SCN_NULL && m_gcn != GCN_NULL);
+}
+
+void Snapshot_automatic_gcn_vision::inherit(lizard::Shadow_view *shadow) {
+  /**
+    We ran a full MTR test but still didn't find any cases where the vision
+    information wasn't set correctly. However, the SQL scenario is very flexible,
+    to be on the safe side, the assertions in debug mode and the assignments in
+    release mode will be retained for a period of time until we are certain that
+    this scenario does not exist.
+  */
+  ut_ad(m_gcn != GCN_NULL);
+  if (m_gcn == GCN_NULL) {
+    ut_ad(shadow->is_active());
+    shadow->activate(this);
   }
 }
 

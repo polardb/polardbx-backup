@@ -62,7 +62,7 @@ class Commit_policy {
   }
   virtual ~Commit_policy() {}
 
-  virtual void decide(THD *) = 0;
+  virtual void decide(THD *, bool order_commit) = 0;
 
   virtual void copy_to_trx(trx_t *) const = 0;
 
@@ -94,7 +94,7 @@ class Single_shard_policy : public Commit_policy {
     return *this;
   }
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool order_commit) override;
 
   virtual void copy_to_trx(trx_t *) const override;
 
@@ -109,6 +109,37 @@ class Single_shard_policy : public Commit_policy {
 
  private:
   gcn_tuple_t m_commit_gcn;
+};
+
+class XA_prepare_policy : public Commit_policy {
+ public:
+  XA_prepare_policy() : m_prepare_gcn() {}
+
+  XA_prepare_policy(const XA_prepare_policy &other)
+      : Commit_policy(other), m_prepare_gcn(other.m_prepare_gcn) {}
+
+  XA_prepare_policy &operator=(const XA_prepare_policy &other) {
+    if (this != &other) {
+      Commit_policy::operator=(other);
+      m_prepare_gcn = other.m_prepare_gcn;
+    }
+    return *this;
+  }
+
+  virtual void decide(THD *thd, bool) override;
+
+  virtual void copy_to_trx(trx_t *) const override;
+
+  virtual void build_gcn_event(binary_log::Gcn_event *) const override;
+
+  virtual void reset() override;
+
+  [[nodiscard]] virtual Commit_policy *clone() const override;
+  [[nodiscard]] virtual Commit_policy *clone(MEM_ROOT *mem_root) const override;
+  ~XA_prepare_policy() override {}
+
+ private:
+  gcn_tuple_t m_prepare_gcn;
 };
 
 class XA_commit_policy : public Commit_policy {
@@ -128,7 +159,7 @@ class XA_commit_policy : public Commit_policy {
 
   void init(gcn_t commit_gcn);
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool) override;
 
   virtual void copy_to_trx(trx_t *) const override;
 
@@ -167,7 +198,7 @@ class AC_prepare_policy : public Commit_policy {
 
   void init(gcn_t pre_commit_gcn, const xa_branch_t &branch);
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool) override;
 
   virtual void copy_to_trx(trx_t *) const override;
 
@@ -212,7 +243,7 @@ class AC_commit_policy : public Commit_policy {
 
   void init(gcn_t hlc_gcn, const xa_addr_t &master_addr);
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool) override;
 
   virtual void copy_to_trx(trx_t *trx) const override;
 
@@ -256,7 +287,7 @@ class Binlog_ac_prepare_policy : public Commit_policy {
 
   void init(const gcn_tuple_t &tuple, const xa_branch_t &branch);
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool) override;
 
   virtual void copy_to_trx(trx_t *trx) const override;
 
@@ -293,7 +324,7 @@ class Binlog_commit_policy : public Commit_policy {
 
   void init(const gcn_tuple_t &tuple);
 
-  virtual void decide(THD *thd) override;
+  virtual void decide(THD *thd, bool) override;
 
   virtual void copy_to_trx(trx_t *trx) const override;
 
@@ -314,8 +345,10 @@ class Binlog_commit_policy : public Commit_policy {
 class Commit_policy_ctx {
  public:
   enum Type {
-    /** Basic and default xa policy. */
+    /** Basic policy. */
     SINGLE_SHARD,
+    /** XA PREPARE policy. */
+    XA_PREPARE,
     /** XA COMMIT policy. */
     XA_COMMIT,
     /** AC PREPARE policy. */
@@ -342,6 +375,8 @@ class Commit_policy_ctx {
   Commit_policy_ctx(const Commit_policy_ctx &) = delete;
   Commit_policy_ctx &operator=(Commit_policy_ctx &) = delete;
 
+  void activate_xa_prepare();
+
   void activate_xa_commit(const gcn_t &commit_gcn);
 
   void activate_ac_commit(const gcn_t &commit_gcn,
@@ -364,6 +399,7 @@ class Commit_policy_ctx {
   Commit_policy *current_policy() { return m_current; }
 
   void reset() {
+    current_policy()->reset();
     /** Single shard policy is default policy. */
     activate_single_shard();
   }
@@ -371,6 +407,7 @@ class Commit_policy_ctx {
   void copy_from(const Commit_policy_ctx &cmmt_policy_ctx) {
     /** 1. Copy all cmmmit policy. */
     m_single_shard = cmmt_policy_ctx.m_single_shard;
+    m_xa_prepare = cmmt_policy_ctx.m_xa_prepare;
     m_xa_commit = cmmt_policy_ctx.m_xa_commit;
     m_ac_prepare = cmmt_policy_ctx.m_ac_prepare;
     m_ac_commit = cmmt_policy_ctx.m_ac_commit;
@@ -381,6 +418,9 @@ class Commit_policy_ctx {
     switch (cmmt_policy_ctx.m_type) {
       case SINGLE_SHARD:
         m_current = &m_single_shard;
+        break;
+      case XA_PREPARE:
+        m_current = &m_xa_prepare;
         break;
       case XA_COMMIT:
         m_current = &m_xa_commit;
@@ -403,6 +443,8 @@ class Commit_policy_ctx {
  private:
   Single_shard_policy m_single_shard;
 
+  XA_prepare_policy m_xa_prepare;
+
   XA_commit_policy m_xa_commit;
 
   AC_prepare_policy m_ac_prepare;
@@ -417,7 +459,7 @@ class Commit_policy_ctx {
 
   enum Type m_type;
 
- private:
+ public:
   /**
    * All commit policy could be divided into two types:
    * 1. Implicit policy: to deal with single shard transaction, whose GCN comes
@@ -442,10 +484,16 @@ class Commit_policy_ctx {
   bool is_explicit_policy() const { return m_type != SINGLE_SHARD; }
 };
 
-extern void commit_policy_decide(THD *thd);
+extern void commit_policy_decide(THD *thd, bool order_commit = false);
+
+extern void commit_policy_decide_if_not(THD *thd);
 
 extern void commit_policy_copy(THD *thd, trx_t *trx);
 
 }  // namespace komodo
+
+#define KOMODO_ASSERT_CPOLICY_CLEAN(thd)            \
+  assert((thd)->cpolicy_ctx.is_implicit_policy() && \
+         !(thd)->cpolicy_ctx.current_policy()->has_decided());
 
 #endif

@@ -718,58 +718,6 @@ ulint dict_index_t::get_col_no(ulint pos) const {
   return (dict_col_get_no(get_col(pos)));
 }
 
-/** Returns the position of a system column in an index.
-@param[in] type         DATA_ROW_ID, ...
-@return position, ULINT_UNDEFINED if not contained */
-ulint dict_index_t::get_sys_col_pos(ulint type) const {
-  ut_ad(magic_n == DICT_INDEX_MAGIC_N);
-  ut_ad(!dict_index_is_ibuf(this));
-
-  if (is_clustered()) {
-    return (dict_col_get_clust_pos(table->get_sys_col(type), this));
-  }
-
-  return (get_col_pos(dict_table_get_sys_col_no(table, type)));
-}
-
-/** Looks for column n in an index.
-@param[in]      n               column number
-@param[in]      inc_prefix      true=consider column prefixes too
-@param[in]      is_virtual      true==virtual column
-@return position in internal representation of the index;
-ULINT_UNDEFINED if not contained */
-ulint dict_index_t::get_col_pos(ulint n, bool inc_prefix,
-                                bool is_virtual) const {
-  const dict_field_t *field;
-  const dict_col_t *col;
-  ulint pos;
-  ulint n_fields;
-
-  ut_ad(magic_n == DICT_INDEX_MAGIC_N);
-
-  if (is_virtual) {
-    col = &(dict_table_get_nth_v_col(table, n)->m_col);
-  } else {
-    col = table->get_col(n);
-  }
-
-  if (is_clustered()) {
-    return (dict_col_get_clust_pos(col, this));
-  }
-
-  n_fields = dict_index_get_n_fields(this);
-
-  for (pos = 0; pos < n_fields; pos++) {
-    field = get_field(pos);
-
-    if (col == field->col && (inc_prefix || field->prefix_len == 0)) {
-      return (pos);
-    }
-  }
-
-  return (ULINT_UNDEFINED);
-}
-
 /** Frees an index memory object. */
 void dict_mem_index_free(dict_index_t *index) /*!< in: index */
 {

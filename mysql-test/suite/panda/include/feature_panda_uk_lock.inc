@@ -231,6 +231,7 @@ SET GLOBAL innodb_purge_run_now = ON;
 CALL show_locks();
 
 SET debug_sync = 'now SIGNAL con2_go';
+--sleep 10
 SET debug_sync = 'now SIGNAL con1_go';
 sleep 3;
 CALL show_locks();

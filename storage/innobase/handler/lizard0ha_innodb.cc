@@ -27,13 +27,15 @@
 #include "trx0types.h"
 
 #include "ha_innodb.h"
+#include "lizard0dict.h"
 #include "lizard0gcs.h"
 #include "lizard0ha_innodb.h"
+#include "lizard0trx0erase.h"
+#include "lizard0trx0history.h"
+#include "lizard0txn0slot0undo.h"
 #include "lizard0undo.h"
-#include "lizard0xa.h"
-#include "lizard0dict.h"
 #include "lizard0undo0retent.h"
-#include "lizard0erase.h"
+#include "lizard0xa.h"
 
 #include <sql_class.h>
 #include "komodo0service.h"
@@ -110,7 +112,7 @@ bool innobase_assign_slot_for_xa(THD *thd, slot_ptr_t *slot_ptr_arg,
   ut_ad(!trx->internal);
 
   /** Force to assign a TXN. */
-  if (lizard::trx_assign_txn_undo(trx, slot_ptr, trx_id) != DB_SUCCESS) {
+  if (lizard::trx_assign_txn_slot(trx, slot_ptr, trx_id) != DB_SUCCESS) {
     return true;
   }
 
@@ -246,6 +248,10 @@ void innobase_set_gcn_if_bigger(gcn_t gcn_arg) {
   lizard::gcs_set_gcn_if_bigger(gcn_arg);
 }
 
+void innobase_undo_retention_update_gcn(gcn_t gcn_arg) {
+  lizard::Undo_manager::instance().refresh_retention_gcn(gcn_arg);
+}
+
 int innobase_conver_timestamp_to_scn(THD *thd, utc_t utc_arg,
                                      scn_t *scn_arg) {
   utc_t utc = static_cast<utc_t>(utc_arg);
@@ -254,11 +260,11 @@ int innobase_conver_timestamp_to_scn(THD *thd, utc_t utc_arg,
 }
 
 void innobase_trunc_status(std::vector<komodo::trunc_status_t> &array) {
-  lizard::trx_trunc_status(array);
+  lizard::trx_history_trunc_status(array);
 }
 
 void innobase_purge_status(komodo::purge_status_t &status) {
-  lizard::trx_purge_status(status);
+  lizard::trx_history_purge_status(status);
 }
 
 void innobase_flush_gpp_stat() {
@@ -277,7 +283,7 @@ void innobase_flush_cleanout_stat() {
 
   lizard::generic_stats.scan_cleanout_txn_clean.reset();
   lizard::generic_stats.scan_cleanout_gpp_clean.reset();
-  lizard::generic_stats.ddl_cleanout_clean.reset();
+  lizard::generic_stats.pread_cleanout_clean.reset();
   lizard::generic_stats.commit_cleanout_clean.reset();
 }
 
@@ -287,7 +293,8 @@ void innobase_flush_cleanout_stat() {
 bool innobase_trx_slot_check_retention() {
   DBUG_EXECUTE_IF("ac_not_care_txn_retention", return true;);
 
-  return lizard::Undo_retention::retention_time || lizard::txn_retention_time;
+  return lizard::srv_undo_retention_time_in_seconds ||
+         lizard::txn_retention_time;
 }
 
 trx_t *innobase_get_trx_by_thd(THD *thd) {
@@ -332,6 +339,7 @@ void innobase_init_ext(handlerton *hton) {
   hton->ext.snapshot_automatic_gcn_too_old =
       innobase_snapshot_automatic_gcn_too_old;
   hton->ext.set_gcn_if_bigger = innobase_set_gcn_if_bigger;
+  hton->ext.undo_retention_update_gcn = innobase_undo_retention_update_gcn;
   hton->ext.start_trx_for_xa = innobase_start_trx_for_xa;
   hton->ext.assign_slot_for_xa = innobase_assign_slot_for_xa;
   hton->ext.search_detach_prepare_trx_by_xid =

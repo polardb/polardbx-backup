@@ -27,7 +27,7 @@ VARIABLE_NAME LIKE '%source%') AND
 'print_gtid_info_during_recovery', 'recovery_apply_binlog'))
 ORDER BY VARIABLE_NAME;
 
-include/assert.inc [Expect 114 variables in the table.]
+include/assert.inc [Expect 122 variables in the table.]
 
 # Test SET PERSIST
 SET PERSIST binlog_cache_size = @@GLOBAL.binlog_cache_size;
@@ -106,6 +106,7 @@ SET PERSIST max_binlog_cache_size = @@GLOBAL.max_binlog_cache_size;
 SET PERSIST max_binlog_size = @@GLOBAL.max_binlog_size;
 SET PERSIST max_binlog_stmt_cache_size = @@GLOBAL.max_binlog_stmt_cache_size;
 SET PERSIST max_relay_log_size = @@GLOBAL.max_relay_log_size;
+SET PERSIST polarx_binlog_bitmap_mode = @@GLOBAL.polarx_binlog_bitmap_mode;
 SET PERSIST relay_log = @@GLOBAL.relay_log;
 ERROR HY000: Variable 'relay_log' is a read only variable
 SET PERSIST relay_log_basename = @@GLOBAL.relay_log_basename;
@@ -230,6 +231,7 @@ Warnings:
 Warning	1287	'@@slave_type_conversions' is deprecated and will be removed in a future release. Please use replica_type_conversions instead.
 Warning	1287	'@@slave_type_conversions' is deprecated and will be removed in a future release. Please use replica_type_conversions instead.
 SET PERSIST source_verify_checksum = @@GLOBAL.source_verify_checksum;
+SET PERSIST sql_log_bin_super_modified = @@GLOBAL.sql_log_bin_super_modified;
 SET PERSIST sql_replica_skip_counter = @@GLOBAL.sql_replica_skip_counter;
 SET PERSIST sql_slave_skip_counter = @@GLOBAL.sql_slave_skip_counter;
 Warnings:
@@ -244,16 +246,16 @@ SET PERSIST sync_relay_log = @@GLOBAL.sync_relay_log;
 SET PERSIST sync_relay_log_info = @@GLOBAL.sync_relay_log_info;
 SET PERSIST sync_source_info = @@GLOBAL.sync_source_info;
 
-include/assert.inc [Expect 90 persisted variables in persisted_variables table.]
+include/assert.inc [Expect 98 persisted variables in persisted_variables table.]
 
 ############################################################
 # 2. Restart server, it must preserve the persisted variable
 #    settings. Verify persisted configuration.
 # restart
 
-include/assert.inc [Expect 90 persisted variables in persisted_variables table.']
-include/assert.inc [Expect 90 persisted variables shown as PERSISTED in variables_info table.']
-include/assert.inc [Expect 90 persisted variables with matching persisted and global values.]
+include/assert.inc [Expect 98 persisted variables in persisted_variables table.']
+include/assert.inc [Expect 98 persisted variables shown as PERSISTED in variables_info table.']
+include/assert.inc [Expect 98 persisted variables with matching persisted and global values.]
 
 ############################################################
 # 3. Test RESET PERSIST IF EXISTS. Verify persisted variable
@@ -335,6 +337,7 @@ RESET PERSIST IF EXISTS max_binlog_cache_size;
 RESET PERSIST IF EXISTS max_binlog_size;
 RESET PERSIST IF EXISTS max_binlog_stmt_cache_size;
 RESET PERSIST IF EXISTS max_relay_log_size;
+RESET PERSIST IF EXISTS polarx_binlog_bitmap_mode;
 RESET PERSIST IF EXISTS relay_log;
 Warnings:
 Warning	3615	Variable relay_log does not exist in persisted config file
@@ -449,6 +452,7 @@ Warning	3615	Variable slave_type_conversions does not exist in persisted config 
 RESET PERSIST IF EXISTS source_verify_checksum;
 Warnings:
 Warning	3615	Variable source_verify_checksum does not exist in persisted config file
+RESET PERSIST IF EXISTS sql_log_bin_super_modified;
 RESET PERSIST IF EXISTS sql_replica_skip_counter;
 RESET PERSIST IF EXISTS sql_slave_skip_counter;
 Warnings:

@@ -34,11 +34,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #define lizard0gcs0tid_h
 
 #include "mtr0mtr.h"
+#include "trx0sys.h"
+#include "trx0trx.h"
 #include "univ.i"
 
 #include "lizard0trx0service.h"
-#include "trx0sys.h"
-#include "trx0trx.h"
+#include "lizard0txn.h"
 
 #ifdef UNIV_PFS_MUTEX
 /* GCS tid list mutex PFS key */
@@ -212,6 +213,9 @@ class TID {
 
     /** Rewind to first trx within current tid list. */
     void rewind() { m_index = 0; }
+
+    /** Breakoff iteration, can't resume it again. */
+    void interrupt() { release_shard(); }
 
    private:
     void release_shard() {

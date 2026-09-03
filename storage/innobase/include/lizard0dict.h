@@ -44,18 +44,60 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "lizard0undo0types.h"
 #include "lizard0dd0policy.h"
+#include "lizard0rem0slc.h"
 
 #include "sql/dd/types/partition_index.h"
 
 struct dict_table_t;
 struct dict_index_t;
 
+#ifdef UNIV_DEBUG
+namespace lizard {
+/** Debug pd_capacity value. */
+extern ulint dbug_pd_capacity;
+}  // namespace lizard
+#endif
+
 namespace dd {
 class Table;
 class Index;
 }  // namespace dd
 
+/** mysql.innodb_dynamic_metadata special record slice context. */
+class DD_slice_ctx final : public Slice_context_iface {
+ public:
+  explicit DD_slice_ctx() : m_dslc(), m_heap(nullptr) {
+    m_offsets = m_offsets_;
+    rec_offs_init(m_offsets_);
+  }
+
+  ~DD_slice_ctx() {
+    if (m_heap) {
+      mem_heap_free(m_heap);
+    }
+  }
+
+  /** Interpret index record (special for mysql.innodb_dynamic_metadata).
+   *
+   * @param[in]		record
+   * @param[in]		index
+   * @param[in]		offsets size to allocate.
+   * @param[in]		index fields.
+   *
+   * @retval		contigous record slice. (only for special table). */
+  DSlice *get_offsets(creg_t reg, const dict_index_t *index, ulint n_alloc,
+                      ulint n_fields);
+
+ private:
+  DSlice m_dslc;
+  ulint m_offsets_[REC_OFFS_NORMAL_SIZE];
+  mem_heap_t *m_heap;
+  ulint *m_offsets; /** Pointer to real offsets. */
+};
+
 namespace lizard {
+
+extern ulong srv_mark_corrupt_spc_by_space_id;
 
 class Snapshot_vision;
 
@@ -136,6 +178,11 @@ void dict_index_add_sec_functional_cols(dict_index_t *new_index,
                                         const dict_index_t *index,
                                         const dict_table_t *table,
                                         page_type_t expected_page_type);
+
+uint16_t dict_index_determine_pd_capacity(const dict_index_t *index);
+
+uint16_t dict_index_determine_pd_capacity_low(const dict_index_t *index,
+                                              bool strict);
 
 /**
   Init txn_desc with the creator trx when created.
@@ -337,8 +384,20 @@ extern page_type_t dict_index_legacy_ptype(ulint index_type);
 extern page_type_t dd_index_get_page_type(
     const dict_index_t *index, const dd::Properties &se_private_data);
 
+extern uint16_t dd_index_get_pd_capacity(const dict_index_t *index,
+                                         const dd::Properties &se_private_data);
+
 extern void dict_index_panda_alloc_roll_ptr_for_ddl(const dict_index_t *index,
                                                     DField_wrapper *df_wrapper);
+
+/** Add stored TID column on secondary index.
+ *
+ * @param[in/out]	new index.
+ * @param[in]		index.
+ * @param[in]		dictionary table
+ */
+extern void dict_index_add_stored_tcol(dict_index_t *index,
+                                       const dict_table_t *table);
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
 /**

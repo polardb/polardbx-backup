@@ -44,8 +44,7 @@ class CClean {
   /** Gcn number cleaner by purge_sys or erase_sys */
   class GcnCleaner {
    public:
-    GcnCleaner(ulint poffset)
-        : m_poffset(poffset), m_gcn(GCN_INITIAL), m_inited(false) {}
+    GcnCleaner(ulint poffset) : m_poffset(poffset), m_gcn(0), m_inited(false) {}
 
     virtual ~GcnCleaner() {}
 

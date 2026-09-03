@@ -12140,6 +12140,7 @@ const char *fil_get_page_type_str(page_type_t type) noexcept {
     PAGE_TYPE(FIL_PAGE_TYPE_RSEG_ARRAY);
     PAGE_TYPE(FIL_PAGE_TYPE_LEGACY_DBLWR);
     PAGE_TYPE(FIL_PAGE_INDEX_PANDA);
+    PAGE_TYPE(FIL_PAGE_INDEX_SPC);
   }
   ut_d(ut_error);
   ut_o(return "UNKNOWN");

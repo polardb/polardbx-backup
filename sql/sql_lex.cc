@@ -4808,7 +4808,7 @@ void Query_block::restore_cmd_properties() {
   for (Table_ref *tbl = leaf_tables; tbl; tbl = tbl->next_leaf) {
     if (!tbl->is_base_table()) continue;
     tbl->restore_properties();
-    tbl->table->m_record_buffer = Record_buffer{0, 0, nullptr};
+    tbl->table->m_record_buffer = Record_buffer{0, 0, 0, nullptr};
   }
   assert(join == nullptr);
 

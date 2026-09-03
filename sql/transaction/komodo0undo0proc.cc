@@ -44,7 +44,7 @@ Proc *Proc_trunc_status::instance() {
   return proc;
 }
 
-Sql_cmd *Proc_trunc_status::evoke_cmd(THD *thd,
+Sql_cmd *Proc_trunc_status::invoke_cmd(THD *thd,
                                      mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_trunc_status(thd, list, this);
 }
@@ -117,7 +117,7 @@ Proc *Proc_purge_status::instance() {
   return proc;
 }
 
-Sql_cmd *Proc_purge_status::evoke_cmd(THD *thd,
+Sql_cmd *Proc_purge_status::invoke_cmd(THD *thd,
                                      mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_purge_status(thd, list, this);
 }
@@ -156,9 +156,22 @@ void Sql_cmd_purge_status::send_result(THD *thd, bool error) {
 
     // erased
     protocol->store_longlong(status.erased_cn.scn, true);
-    thd->variables.time_zone->gmt_sec_to_TIME(&t, status.erased_cn.us / 1000000);
+    thd->variables.time_zone->gmt_sec_to_TIME(&t,
+                                              status.erased_cn.us / 1000000);
     protocol->store_datetime(t, 0);
     protocol->store_longlong(status.erased_cn.gcn, true);
+
+    // Cycled
+    protocol->store_longlong(status.cycled_cn.scn, true);
+    thd->variables.time_zone->gmt_sec_to_TIME(&t,
+                                              status.cycled_cn.us / 1000000);
+    protocol->store_datetime(t, 0);
+    protocol->store_longlong(status.cycled_cn.gcn, true);
+
+    protocol->store_longlong(status.txn_history_length, true);
+
+    // retention
+    protocol->store_longlong(status.retention_gcn, true);
 
     if (protocol->end_row()) return;
 

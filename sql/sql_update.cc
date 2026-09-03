@@ -831,7 +831,7 @@ bool Sql_cmd_update::update_single_table(THD *thd) {
           init_table_iterator(thd, table, range_scan,
                               /*table_ref=*/nullptr, /*position=*/nullptr,
                               /*ignore_not_found_rows=*/false,
-                              /*count_examined_rows=*/false);
+                              /*count_examined_rows=*/false, komodo::GM_NONE);
       if (iterator == nullptr) return true; /* purecov: inspected */
     }
 
@@ -2178,7 +2178,8 @@ static bool PositionScanOnRow(TABLE *updated_table, TABLE *table,
   if (const int error = table->file->ha_rnd_pos(
           table->record[0],
           const_cast<uchar *>(
-              tmp_table->visible_field_ptr()[field_num]->data_ptr()))) {
+              tmp_table->visible_field_ptr()[field_num]->data_ptr()),
+          komodo::GM_NONE)) {
     myf error_flags = 0;
     if (updated_table->file->is_fatal_error(error)) {
       error_flags |= ME_FATALERROR;

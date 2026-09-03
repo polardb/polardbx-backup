@@ -83,6 +83,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0undo.h"
 #include "lizard0undo0types.h"
 #include "lizard0xa.h"
+#include "lizard0trx.h"
+#include "lizard0trx0history.h"
 
 static const ulint MAX_DETAILED_ERROR_LEN = 256;
 
@@ -261,6 +263,7 @@ static void trx_init(trx_t *trx) {
   trx->gp_error_state = DB_SUCCESS;
 
   trx->vision.reset();
+  trx->shadow_view.reset();
 
   lizard::trx_release_xa_group_if_need(trx);
 
@@ -271,6 +274,8 @@ static void trx_init(trx_t *trx) {
   trx->is_rollback = false;
 
   trx->tid_shard_no = -1;
+
+  trx->commit_rsegs.store_null();
 
   ++trx->version;
 }
@@ -298,6 +303,8 @@ struct TrxFactory {
     new (&trx->xa_desc) xa_desc_t();
 
     new (&trx->vision) lizard::Vision();
+
+    new (&trx->commit_rsegs) lizard::commit_rsegs_t();
 
     trx_init(trx);
 
@@ -360,7 +367,6 @@ struct TrxFactory {
 
     trx->mod_tables.~trx_mod_tables_t();
 
-    // ut_ad(trx->read_view == NULL);
     ut_ad(!trx->vision.is_active());
 
     if (!trx->lock.rec_pool.empty()) {
@@ -386,6 +392,8 @@ struct TrxFactory {
     trx->xa_desc.~xa_desc_t();
 
     trx->vision.~Vision();
+
+    trx->commit_rsegs.~commit_rsegs_t();
 
     lizard::trx_cleanout_free(trx);
   }
@@ -722,6 +730,10 @@ inline void trx_disconnect_from_mysql(trx_t *trx, bool prepared) {
 
   if (trx->vision.is_active()) {
     lizard::gcs_vision_release(&trx->vision);
+  }
+
+  if (trx->shadow_view.is_active()) {
+    lizard::gcs_shadow_view_release(&trx->shadow_view);
   }
 
   // ut_ad(trx_sys_validate_trx_list());
@@ -1650,59 +1662,46 @@ static bool trx_write_serialisation_history(
     if this is the first UNDO log being written to assigned
     rollback segments. */
 
-    txn_undo_ptr_t *txn_rseg_undo_ptr =
+    txn_slot_ptr_t *txn_ptr =
         trx->rsegs.m_txn.txn_undo != nullptr ? &trx->rsegs.m_txn : nullptr;
 
-    trx_undo_ptr_t *redo_rseg_undo_ptr =
+    trx_undo_ptr_t *redo_ptr =
         trx->rsegs.m_redo.update_undo != nullptr ? &trx->rsegs.m_redo : nullptr;
 
-    trx_undo_ptr_t *temp_rseg_undo_ptr =
-        trx->rsegs.m_noredo.update_undo != nullptr ? &trx->rsegs.m_noredo
-                                                   : nullptr;
+    trx_undo_ptr_t *temp_ptr = trx->rsegs.m_noredo.update_undo != nullptr
+                                   ? &trx->rsegs.m_noredo
+                                   : nullptr;
 
     /** Lizard: txn undo header */
     commit_mark_t cmmt;
-    lizard::TxnUndoRsegs elem;
-    bool has_collected = lizard::trx_purge_collect_rsegs(
-        &elem, redo_rseg_undo_ptr, temp_rseg_undo_ptr, txn_rseg_undo_ptr);
-
-    ulint txn_rseg_len = 0;
+    lizard::trx_commit_rsegs_collect(trx, redo_ptr, temp_ptr);
     if (trx->rsegs.m_txn.txn_undo != nullptr) {
       page_t *undo_hdr_page;
       trx_undo_t *txn_undo = trx->rsegs.m_txn.txn_undo;
       ut_ad(txn_undo->prev_image.is_alloced());
 
-      auto undo_ptr = &trx->rsegs.m_txn;
       undo_hdr_page =
           trx_undo_set_state_at_finish(trx->rsegs.m_txn.txn_undo, mtr);
       /** Update state */
-      lizard::txn_undo_set_state_at_finish(
+      lizard::txn_slot_hdr_write_state_at_finish(
           trx, undo_hdr_page + txn_undo->hdr_offset, trx->is_rollback, mtr);
 
       /** Generate SCN */
       cmmt = lizard::trx_commit_mark(trx, nullptr, txn_undo, undo_hdr_page,
-                                    txn_undo->hdr_offset, &serialised, mtr);
-      elem.set_scn(cmmt.scn);
+                                     txn_undo->hdr_offset, &serialised, mtr);
       ut_a(cmmt.scn > txn_undo->prev_image.scn);
 
-      bool update_txn_rseg_len = (trx->rsegs.m_noredo.update_undo == nullptr &&
-                                  trx->rsegs.m_redo.update_undo == nullptr);
-      /** Delay add undo log length */
-      lizard::trx_txn_undo_cleanup(trx, undo_ptr, undo_hdr_page,
-                                   update_txn_rseg_len,
-                                   update_txn_rseg_len ? 1 : 0, mtr);
-      txn_rseg_len = update_txn_rseg_len ? 0 : 1;
+      lizard::txn_slot_cleanup_undo(trx, txn_ptr, undo_hdr_page, mtr);
     }
 
     /* It is not necessary to obtain trx->undo_mutex here because
     only a single OS thread is allowed to do the transaction commit
     for this transaction. */
     if (trx->rsegs.m_redo.update_undo != nullptr) {
-      page_t *undo_hdr_page;
       trx_undo_t *update_undo = trx->rsegs.m_redo.update_undo;
       ut_ad(update_undo->prev_image.is_initial());
 
-      undo_hdr_page =
+      page_t *undo_page =
           trx_undo_set_state_at_finish(trx->rsegs.m_redo.update_undo, mtr);
 
       /* Delay update of rseg_history_len if we plan to add
@@ -1712,53 +1711,40 @@ static bool trx_write_serialisation_history(
       bool update_rseg_len = !(trx->rsegs.m_noredo.update_undo != nullptr);
 
       /* Set flag if GTID information need to persist. */
-      auto undo_ptr = &trx->rsegs.m_redo;
-      trx_undo_gtid_set(trx, undo_ptr->update_undo, false);
+      trx_undo_gtid_set(trx, redo_ptr->update_undo, false);
 
       /** Always has txn undo log for transaction */
       ut_ad(cmmt.is_alloced());
-      lizard::trx_commit_mark(trx, &cmmt, update_undo, undo_hdr_page,
-                             update_undo->hdr_offset, &serialised, mtr);
+      lizard::trx_commit_mark(trx, &cmmt, update_undo, undo_page,
+                              update_undo->hdr_offset, &serialised, mtr);
 
-      trx_undo_update_cleanup(trx, undo_ptr, undo_hdr_page, update_rseg_len,
-                              (update_rseg_len ? 1 + txn_rseg_len : 0), mtr);
+      trx_undo_update_cleanup(trx, redo_ptr, undo_page, update_rseg_len,
+                              (update_rseg_len ? 1 : 0), mtr);
     }
 
     DBUG_EXECUTE_IF("ib_trx_crash_during_commit", DBUG_SUICIDE(););
 
     if (trx->rsegs.m_noredo.update_undo != nullptr) {
-      page_t *undo_hdr_page;
       trx_undo_t *update_undo = trx->rsegs.m_noredo.update_undo;
       ut_ad(update_undo->prev_image.is_initial());
 
-      undo_hdr_page = trx_undo_set_state_at_finish(
+      page_t *undo_page = trx_undo_set_state_at_finish(
           trx->rsegs.m_noredo.update_undo, &temp_mtr);
 
-      ulint n_added_logs =
-          (redo_rseg_undo_ptr != nullptr) ? 2 + txn_rseg_len : 1 + txn_rseg_len;
+      ulint n_added_logs = (redo_ptr != nullptr) ? 2 : 1;
 
-      if (cmmt.is_alloced()) {
-        /** Use already SCN */
-        lizard::trx_commit_mark(trx, &cmmt, update_undo, undo_hdr_page,
-                               update_undo->hdr_offset, &serialised, &temp_mtr);
-      } else {
-        /** Temporary update undo log purge still need SCN number */
-        /** Generate SCN */
-        cmmt = lizard::trx_commit_mark(trx, nullptr, update_undo, undo_hdr_page,
-                                      update_undo->hdr_offset, &serialised,
-                                      &temp_mtr);
-        elem.set_scn(cmmt.scn);
-      }
+      /** Use already SCN or Generate new SCN since temporary update undo log
+       * purge still need SCN number */
+      cmmt = lizard::trx_commit_mark(
+          trx, cmmt.is_alloced() ? &cmmt : nullptr, update_undo, undo_page,
+          update_undo->hdr_offset, &serialised, &temp_mtr);
 
-      trx_undo_update_cleanup(trx, &trx->rsegs.m_noredo, undo_hdr_page, true,
-                              n_added_logs, &temp_mtr);
+      trx_undo_update_cleanup(trx, temp_ptr, undo_page, true, n_added_logs,
+                              &temp_mtr);
     }
 
-    /** Add the rseg into purge queue */
-    if (has_collected) {
-      ut_ad(elem.get_scn() != SCN_NULL);
-      lizard::trx_purge_add_rsegs(cmmt, &elem);
-    }
+    /** Add the rseg into history queue */
+    lizard::trx_commit_rsegs_submit(trx, cmmt);
   }
 
   if (own_txn_rseg_mutex) {
@@ -2103,6 +2089,10 @@ written */
       lizard::gcs_vision_release(&trx->vision);
     }
 
+    if (trx->shadow_view.is_active()) {
+      lizard::gcs_shadow_view_release(&trx->shadow_view);
+    }
+
     MONITOR_INC(MONITOR_TRX_NL_RO_COMMIT);
 
     /* AC-NL-RO transactions can't be rolled back asynchronously. */
@@ -2134,6 +2124,10 @@ written */
 
     if (trx->vision.is_active()) {
       lizard::gcs_vision_release(&trx->vision);
+    }
+
+    if (trx->shadow_view.is_active()) {
+      lizard::gcs_shadow_view_release(&trx->shadow_view);
     }
   }
 
@@ -2436,7 +2430,7 @@ void trx_cleanup_at_db_startup(trx_t *trx) /*!< in: transaction */
   ut_ad(!trx->in_mysql_trx_list);
   trx->txn_desc.reset();
   trx->xa_spec = nullptr;
-  new (&trx->rsegs.m_txn) txn_undo_ptr_t();
+  new (&trx->rsegs.m_txn) txn_slot_ptr_t();
 
   trx->state.store(TRX_STATE_NOT_STARTED, std::memory_order_relaxed);
 }
@@ -2462,6 +2456,17 @@ lizard::Vision *trx_assign_read_view(
   trx->vision.xa_refresh(trx);
 
   return (&trx->vision);
+}
+
+lizard::Shadow_view *trx_assign_shadow_read_view(
+    trx_t *trx) /*!< in/out: active transaction */
+{
+  ut_ad(!srv_read_only_mode);
+  if (!trx->shadow_view.is_active()) {
+    lizard::gcs_shadow_view_open(trx);
+  }
+
+  return (&trx->shadow_view);
 }
 
 /** Prepares a transaction for commit/rollback. */

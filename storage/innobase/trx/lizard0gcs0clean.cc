@@ -34,7 +34,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0gcs.h"
 
 #include "trx0purge.h"
-#include "lizard0erase.h"
+#include "lizard0trx0erase.h"
 
 namespace lizard {
 

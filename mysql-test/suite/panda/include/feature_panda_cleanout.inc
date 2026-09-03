@@ -145,6 +145,7 @@ show status like '%cleanout_txn%';
 show status like '%commit_cleanout_c%';
 call dbms_stat.flush_cleanout();
 
+set global innodb_commit_cleanout_max_rows=0;
 select id, c1 from t1 as of gcn @base_seq + 11 force index(c1);
 show status like '%cleanout_txn%';
 show status like '%commit_cleanout_c%';

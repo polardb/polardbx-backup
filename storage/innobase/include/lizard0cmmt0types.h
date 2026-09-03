@@ -59,56 +59,12 @@ visibility. */
 /** The max of scn number, crash direct if more than SCN_MAX */
 constexpr scn_t SCN_MAX = std::numeric_limits<scn_t>::max() - 1;
 
-/** SCN special for undo corrupted */
-constexpr scn_t SCN_UNDO_INVALID = 1;
-
-/** SCN special for undo lost */
-constexpr scn_t SCN_UNDO_LOST = 2;
-
-/** SCN special for temporary table record */
-constexpr scn_t SCN_TEMP_TAB_REC = 3;
-
-/** SCN special for index */
-constexpr scn_t SCN_DICT_REC = 4;
-
-/** SCN special for index upgraded from old version. */
-constexpr scn_t SCN_INDEX_UPGRADE = 5;
-
-/** MAX reserved scn NUMBER  */
-constexpr scn_t SCN_RESERVERD_MAX = 1024;
-
-/** The scn number for innodb dynamic metadata */
-constexpr scn_t SCN_DYNAMIC_METADATA = SCN_MAX;
-
-/** The scn number for innodb log ddl */
-constexpr scn_t SCN_LOG_DDL = SCN_MAX;
 /**------------------------------------------------------------------------*/
 /** Predefined UTC */
 /**------------------------------------------------------------------------*/
 
-/** utc for undo corrupted:  {2020/1/1 00:00:01} */
-constexpr utc_t US_UNDO_INVALID = 1577808000 * 1000000ULL + 1;
-
-/** Initialized utc in txn header */
-constexpr utc_t US_UNDO_LOST = 1577808000 * 1000000ULL + 2;
-
-/** Temporary table utc {2020/1/1 00:00:00} */
-constexpr utc_t US_TEMP_TAB_REC = 1577808000 * 1000000ULL + 3;
-
 /** The max local time is less than 2038 year */
 constexpr utc_t US_MAX = std::numeric_limits<std::int32_t>::max() * 1000000ULL;
-
-/** The utc for innodb dynamic metadata */
-constexpr utc_t US_DYNAMIC_METADATA = US_MAX;
-
-/** The utc for innodb log ddl */
-constexpr utc_t US_LOG_DDL = US_MAX;
-
-/** The utc for dd index for dd table. */
-constexpr utc_t US_DICT_REC = US_MAX;
-
-/** The utc for dd index for dd table upgrade. */
-constexpr utc_t US_INDEX_UPGRADE = US_MAX;
 
 /**------------------------------------------------------------------------*/
 /** Predefined GCN */
@@ -116,29 +72,74 @@ constexpr utc_t US_INDEX_UPGRADE = US_MAX;
 /** The max of gcn number, crash direct if more than GCN_MAX */
 constexpr gcn_t GCN_MAX = std::numeric_limits<gcn_t>::max() - 1;
 
-/** Initialized prev gcn in txn header */
-constexpr gcn_t GCN_UNDO_INVALID = 1;
-
-/** GCN special for undo lost */
-constexpr gcn_t GCN_UNDO_LOST = 2;
-
-/** GCN special for temporary table record */
-constexpr gcn_t GCN_TEMP_TAB_REC = 3;
-
-/** GCN special for index */
-constexpr gcn_t GCN_DICT_REC = 4;
-
-/** GCN special for index upgraded from old version. */
-constexpr gcn_t GCN_INDEX_UPGRADE = 5;
-
-/** The gcn for innodb dynamic metadata */
-constexpr gcn_t GCN_DYNAMIC_METADATA = GCN_MAX;
-
-/** The gcn for innodb log ddl */
-constexpr gcn_t GCN_LOG_DDL = GCN_MAX;
-
 /** Commit undo structure {SCN, UTC, GCN} */
 struct commit_mark_t {
+ private:
+  /** SCN special for undo corrupted */
+  static constexpr scn_t SCN_UNDO_INVALID = 1;
+
+  /** SCN special for undo lost */
+  static constexpr scn_t SCN_UNDO_LOST = 2;
+
+  /** SCN special for temporary table record */
+  static constexpr scn_t SCN_TEMP_TAB_REC = 3;
+
+  /** SCN special for index */
+  static constexpr scn_t SCN_DICT_REC = 4;
+
+  /** SCN special for index upgraded from old version. */
+  static constexpr scn_t SCN_INDEX_UPGRADE = 5;
+
+  /** The scn number for innodb dynamic metadata */
+  static constexpr scn_t SCN_DYNAMIC_METADATA = SCN_MAX;
+
+  /** The scn number for innodb log ddl */
+  static constexpr scn_t SCN_LOG_DDL = SCN_MAX;
+
+  /**------------------------------------------------------------------------*/
+  /** utc for undo corrupted:  {2020/1/1 00:00:01} */
+  static constexpr utc_t US_UNDO_INVALID = 1577808000 * 1000000ULL + 1;
+
+  /** Initialized utc in txn header */
+  static constexpr utc_t US_UNDO_LOST = 1577808000 * 1000000ULL + 2;
+
+  /** Temporary table utc {2020/1/1 00:00:00} */
+  static constexpr utc_t US_TEMP_TAB_REC = 1577808000 * 1000000ULL + 3;
+
+  /** The utc for innodb dynamic metadata */
+  static constexpr utc_t US_DYNAMIC_METADATA = US_MAX;
+
+  /** The utc for innodb log ddl */
+  static constexpr utc_t US_LOG_DDL = US_MAX;
+
+  /** The utc for dd index for dd table. */
+  static constexpr utc_t US_DICT_REC = US_MAX;
+
+  /** The utc for dd index for dd table upgrade. */
+  static constexpr utc_t US_INDEX_UPGRADE = US_MAX;
+
+  /**------------------------------------------------------------------------*/
+  /** Initialized prev gcn in txn header */
+  static constexpr gcn_t GCN_UNDO_INVALID = 1;
+
+  /** GCN special for undo lost */
+  static constexpr gcn_t GCN_UNDO_LOST = 2;
+
+  /** GCN special for temporary table record */
+  static constexpr gcn_t GCN_TEMP_TAB_REC = 3;
+
+  /** GCN special for index */
+  static constexpr gcn_t GCN_DICT_REC = 4;
+
+  /** GCN special for index upgraded from old version. */
+  static constexpr gcn_t GCN_INDEX_UPGRADE = 5;
+
+  /** The gcn for innodb dynamic metadata */
+  static constexpr gcn_t GCN_DYNAMIC_METADATA = GCN_MAX;
+
+  /** The gcn for innodb log ddl */
+  static constexpr gcn_t GCN_LOG_DDL = GCN_MAX;
+
  public:
   commit_mark_t()
       : scn(SCN_NULL), us(US_NULL), gcn(GCN_NULL), csr(CSR_AUTOMATIC) {}
@@ -193,6 +194,36 @@ struct commit_mark_t {
 
   /** Copy gcn state to gcn_tuple_t */
   void copy_to_gcn(gcn_tuple_t &tuple) const { tuple = {gcn, csr}; }
+
+  /** Predefined */
+  static const commit_mark_t temporary() {
+    return {SCN_TEMP_TAB_REC, US_TEMP_TAB_REC, GCN_TEMP_TAB_REC, CSR_AUTOMATIC};
+  }
+
+  static const commit_mark_t dynamic_metadata() {
+    return {SCN_DYNAMIC_METADATA, US_DYNAMIC_METADATA, GCN_DYNAMIC_METADATA,
+            CSR_AUTOMATIC};
+  }
+  static const commit_mark_t log_ddl() {
+    return {SCN_LOG_DDL, US_LOG_DDL, GCN_LOG_DDL, CSR_AUTOMATIC};
+  }
+  static const commit_mark_t dd_dict() {
+    return {SCN_DICT_REC, US_DICT_REC, GCN_DICT_REC, CSR_AUTOMATIC};
+  }
+  static const commit_mark_t index_upgrade() {
+    return {SCN_INDEX_UPGRADE, US_INDEX_UPGRADE, GCN_INDEX_UPGRADE,
+            CSR_AUTOMATIC};
+  }
+  static const commit_mark_t lost() {
+    return {SCN_UNDO_LOST, US_UNDO_LOST, GCN_UNDO_LOST, CSR_AUTOMATIC};
+  }
+
+  static const commit_mark_t invalid() {
+    return {SCN_UNDO_INVALID, US_UNDO_INVALID, GCN_UNDO_INVALID, CSR_AUTOMATIC};
+  }
+  static const commit_mark_t null() {
+    return {SCN_NULL, US_NULL, GCN_NULL, CSR_AUTOMATIC};
+  }
 };
 
 /** Compare function */
@@ -203,15 +234,6 @@ inline bool operator==(const commit_mark_t &lhs, const commit_mark_t &rhs) {
 
   return false;
 }
-
-/** Commit prefined */
-const commit_mark_t CMMT_NULL(SCN_NULL, US_NULL, GCN_NULL, CSR_AUTOMATIC);
-
-const commit_mark_t CMMT_LOST(SCN_UNDO_LOST, US_UNDO_LOST, GCN_UNDO_LOST,
-                              CSR_AUTOMATIC);
-
-const commit_mark_t CMMT_INVALID(SCN_UNDO_INVALID, US_UNDO_INVALID,
-                                 GCN_UNDO_INVALID, CSR_AUTOMATIC);
 
 /** Commit order status of a rollback segment {SCN, UTC, GCN}, and also of
 purge_sys, erase sys, free sys whose undo header iters are come from
@@ -245,11 +267,25 @@ struct commit_order_t {
   }
 };
 
+/** Min commit order, return null if both null. */
+static inline commit_order_t ut_min(const commit_order_t &lhs,
+                                    const commit_order_t &rhs) {
+  if (lhs.is_null()) return rhs;
+
+  if (rhs.is_null()) return lhs;
+
+  return lhs.scn < rhs.scn ? lhs : rhs;
+}
+
 /**
   Proposal gcn. It only makes sense when the ac transaction is in prepare state.
   At other times, it is in SCN_STATE_INITIAL state.
 */
 struct proposal_mark_t {
+ private:
+  /** Initialized gcn invalid */
+  static constexpr gcn_t GCN_UNDO_INVALID = 1;
+
  public:
   proposal_mark_t() : gcn(GCN_NULL), csr(csr_t::CSR_AUTOMATIC) {}
 
@@ -263,7 +299,7 @@ struct proposal_mark_t {
   bool is_null() const { return gcn == GCN_NULL; }
 
   bool is_initial() const { return gcn == GCN_NULL; }
-  bool is_alloced() const { return gcn >= GCN_INITIAL && gcn <= GCN_MAX; }
+  bool is_alloced() const { return gcn > 0 && gcn <= GCN_MAX; }
 
   void reset() {
     gcn = GCN_NULL;
@@ -272,9 +308,12 @@ struct proposal_mark_t {
 
   gcn_t gcn;
   csr_t csr;
-};
 
-const proposal_mark_t PMMT_INVALID(GCN_UNDO_INVALID, CSR_AUTOMATIC);
+  /** Predefined */
+  static const proposal_mark_t invalid() {
+    return {GCN_UNDO_INVALID, CSR_AUTOMATIC};
+  }
+};
 
 inline bool operator==(const proposal_mark_t &lhs, const proposal_mark_t &rhs) {
   return lhs.gcn == rhs.gcn && lhs.csr == rhs.csr;

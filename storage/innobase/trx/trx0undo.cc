@@ -66,6 +66,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0undo.h"
 #include "lizard0xa.h"
 #include "lizard0txn0slot0types.h"
+#include "lizard0txn0slot0undo.h"
 
 #include "sql/binlog/komodo0binlog0xa0specification.h" 
 
@@ -1492,8 +1493,8 @@ static trx_undo_t *trx_undo_mem_init(
   undo->state = state;
   undo->size = flst_get_len(seg_header + TRX_UNDO_PAGE_LIST);
 
-  lizard::trx_undo_mem_init_for_txn(rseg, undo, undo_page, undo_header, type,
-                                    flag, state, mtr);
+  lizard::txn_slot_mem_init_for_xes(rseg, undo, undo_page, undo_header,
+                                         type, flag, state, mtr);
 
   /* If the log segment is being freed, the page list is inconsistent! */
   if (state == TRX_UNDO_TO_FREE) {
@@ -1667,12 +1668,12 @@ trx_undo_t *trx_undo_mem_create(trx_rseg_t *rseg, ulint id, ulint type,
       /** If the offset is invalid, no physical txn undo header is created. This
        * only happens in txn_purge_segment_to_cached_list. */
       ut_ad(prev_image == nullptr);
-      ut_ad(slot_addr == lizard::txn_sys_t::SLOT_ADDR_NULL);
+      ut_ad(slot_addr == slot_addr_t::null());
     } else {
       /** If the offset is valid, a physical txn undo header must be created
        * before the txn undo memory object. Therefore, a valid slot_addr must be
        * provided. */
-      ut_ad(!(slot_addr == lizard::txn_sys_t::SLOT_ADDR_NULL));
+      ut_ad(!(slot_addr == slot_addr_t::null()));
 
       undo->flag |= TRX_UNDO_FLAG_TXN;
 
@@ -1730,7 +1731,7 @@ static void trx_undo_mem_init_for_reuse(
      * undo memory object. Therefore, a valid prev_image, offset and slot_addr
      * must be provided. */
     ut_ad(offset != 0);
-    ut_ad(!(slot_addr == lizard::txn_sys_t::SLOT_ADDR_NULL));
+    ut_ad(!(slot_addr == slot_addr_t::null()));
     ut_ad(prev_image.is_alloced());
 
     undo->flag |= TRX_UNDO_FLAG_TXN;
@@ -1767,7 +1768,7 @@ void trx_undo_mem_free(trx_undo_t *undo) /*!< in: the undo object to be freed */
   ulint offset;
   ulint id;
   page_t *undo_page;
-  commit_mark_t prev_image = CMMT_LOST;
+  commit_mark_t prev_image = commit_mark_t::lost();
   slot_addr_t slot_addr(SLOT_PTR_NULL);
   uint8_t xes_storage = xes_storage_t::v0();
 
@@ -1806,7 +1807,7 @@ void trx_undo_mem_free(trx_undo_t *undo) /*!< in: the undo object to be freed */
   if (type == TRX_UNDO_TXN) {
     xes_storage = xes_storage_t::v1();
     /** Add space for txn extension and initialize the fields. */
-    lizard::trx_undo_header_add_space_for_txn(
+    lizard::txn_slot_hdr_add_space_for_xes(
         rseg, undo_page, mtr, offset, xes_storage, &slot_addr, &prev_image);
   } else {
     /** Slot is come from txn undo */
@@ -1850,7 +1851,7 @@ trx_undo_t *trx_undo_reuse_cached(trx_t *trx, trx_rseg_t *rseg, ulint type,
                                   trx_undo_t::Gtid_storage gtid_storage,
                                   mtr_t *mtr) {
   trx_undo_t *undo;
-  commit_mark_t prev_image = CMMT_LOST;
+  commit_mark_t prev_image = commit_mark_t::lost();
   slot_addr_t slot_addr(SLOT_PTR_NULL);
   uint8_t xes_storage = xes_storage_t::v0();
 
@@ -1927,7 +1928,7 @@ trx_undo_t *trx_undo_reuse_cached(trx_t *trx, trx_rseg_t *rseg, ulint type,
                                       gtid_storage);
 
     xes_storage = xes_storage_t::v1();
-    lizard::trx_undo_header_add_space_for_txn(
+    lizard::txn_slot_hdr_add_space_for_xes(
         rseg, undo_page, mtr, offset, xes_storage, &slot_addr, &prev_image);
     ut_ad(slot_addr.is_redo());
     ut_ad(prev_image.is_alloced());
@@ -2015,7 +2016,7 @@ dberr_t trx_undo_assign_undo(
 
   if (!no_redo) {
     /** Lizard: always assign txn undo log segment for durable table */
-    err = lizard::trx_always_assign_txn_undo(trx);
+    err = lizard::trx_always_assign_txn_slot(trx);
     if (err != DB_SUCCESS) goto txn_error;
   }
 
@@ -2113,7 +2114,7 @@ page_t *trx_undo_set_state_at_finish(
 
   if (undo->type == TRX_UNDO_TXN) {
     ut_ad(undo->size == 1);
-    state = lizard::txn_undo_decide_state_at_finish(free_offset);
+    state = lizard::txn_slot_decide_state_at_finish(free_offset);
   } else if (undo->size == 1 && free_offset < TRX_UNDO_PAGE_REUSE_LIMIT) {
     state = TRX_UNDO_CACHED;
   } else if (undo->type == TRX_UNDO_INSERT) {

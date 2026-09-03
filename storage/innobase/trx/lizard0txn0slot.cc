@@ -33,12 +33,15 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0rseg.h"
 
 #include "lizard0cleanout0safe.h"
-#include "lizard0erase.h"
+#include "lizard0trx0erase.h"
 #include "lizard0txn0slot.h"
 #include "lizard0txn0slot0types.h"
 #include "lizard0txn0slot0uba0types.h"
+#include "lizard0txn0slot0undo.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
+
+extern void trx_undo_read_xid(const trx_ulogf_t *log_hdr, XID *xid);
 
 /**
   Decode the slot_ptr into slot address
@@ -68,14 +71,8 @@ void slot_addr_t::decode(slot_ptr_t slot_ptr) {
   }
 }
 
-bool slot_addr_t::is_null() const {
-  return *this == lizard::txn_sys_t::SLOT_ADDR_NULL;
-}
-
-bool slot_addr_t::is_no_redo() const {
-  return *this == lizard::txn_sys_t::SLOT_ADDR_NO_REDO;
-}
-
+bool slot_addr_t::is_null() const { return *this == null(); }
+bool slot_addr_t::is_no_redo() const { return *this == no_redo(); }
 bool slot_addr_t::is_redo() const {
   return lizard::fsp_is_txn_tablespace_by_id(space_id);
 }
@@ -95,7 +92,7 @@ bool slot_addr_t::is_disk_mapped() const {
   }
 
   if ((offset - (TRX_UNDO_SEG_HDR + TRX_UNDO_SEG_HDR_SIZE)) %
-      TXN_UNDO_LOG_EXT_HDR_SIZE) {
+      lizard::txn_slot_hdr_fix_size()) {
     return false;
   }
   return true;
@@ -203,10 +200,10 @@ bool txn_slot_t::is_rollback() const {
   ut_a(tags_allocated());
 
   switch (state) {
-    case TXN_UNDO_LOG_COMMITED:
-    case TXN_UNDO_LOG_PURGED:
+    case txn_slot_t::COMMITED:
+    case txn_slot_t::PURGED:
       return xes_tags_t(tags).is_rollback();
-    case TXN_UNDO_LOG_ACTIVE:
+    case txn_slot_t::ACTIVE:
       ut_a(!(xes_tags_t(tags).is_rollback()));
       return false;
     default:
@@ -224,12 +221,12 @@ bool txn_slot_t::ac_commit_allocated() const {
 
 
 bool txn_slot_t::is_validate() const {
-  if (magic_n != TXN_MAGIC_N) {
+  if (magic_n != txn_slot_t::MAGIC_N) {
     return false;
   }
 
   if (tags_allocated()) {
-    if (state == TXN_UNDO_LOG_ACTIVE) {
+    if (state == txn_slot_t::ACTIVE) {
       if (is_rollback()) {
         return false;
       }
@@ -254,8 +251,8 @@ namespace lizard {
 
 /** Confirm value and print undo address if not true.*/
 template <typename Type>
-static void ut_print(const slot_addr_t &slot_addr, ut::Location loc,
-                     Type value) {
+static inline void ut_print(const slot_addr_t &slot_addr, ut::Location loc,
+                            Type value) {
   if (!value) {
     lizard_error(ER_LIZARD)
         << slot_addr.print() << " at file=" << basename(loc.filename)
@@ -378,23 +375,24 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   if (!have_mtr) mtr_start(mtr);
 
   /** Undo tablespace always univ_page_size */
-  if (guess) {
-    /** guess didn't support fix mode. */
-    ut_ad(!txn_lookup->is_do_ref_count());
-    ut_ad(fixed_block == nullptr);
-    undo_block = trx_undo_block_get_s_latched_with_hint_guess(
-        page_id, univ_page_size, hint, mtr);
-  } else {
+  if (!guess) {
     ut_ad(!(txn_lookup->is_do_ref_count() && fixed_block));
     undo_block = txn_slot_block_get_s_latched(page_id, univ_page_size,
                                               fixed_block, hint, mtr);
+  } else {
+    /** guess didn't support fix mode. */
+    ut_ad(!txn_lookup->is_do_ref_count());
+    ut_ad(fixed_block == nullptr);
+    undo_block = trx_undo_block_guess_s_latched_with_hint(
+        page_id, univ_page_size, hint, mtr);
   }
+
   if (undo_block) {
     undo_page = buf_block_get_frame(undo_block);
   }
 
   /** transaction tablespace didn't allowed to be truncated */
-  if (!undo_page) {
+  if (UNIV_UNLIKELY(!undo_page)) {
     ut_print(slot_addr, UT_LOCATION_HERE, skip_fatal);
     goto undo_invalid;
   }
@@ -404,7 +402,7 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   fil_type = fil_page_get_type(undo_page);
 
   /** The type of undo log segment must be FIL_PAGE_UNDO_LOG */
-  if (fil_type != FIL_PAGE_UNDO_LOG) {
+  if (UNIV_UNLIKELY(fil_type != FIL_PAGE_UNDO_LOG)) {
     ut_print(slot_addr, UT_LOCATION_HERE, skip_fatal);
     goto undo_invalid;
   }
@@ -424,7 +422,7 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   /** Phase 4: judge whether it's txn undo */
   undo_page_type = mach_read_from_2(page_hdr + TRX_UNDO_PAGE_TYPE);
 
-  if (undo_page_type != TRX_UNDO_TXN) {
+  if (UNIV_UNLIKELY(undo_page_type != TRX_UNDO_TXN)) {
     ut_print(slot_addr, UT_LOCATION_HERE, skip_fatal);
     goto undo_invalid;
   }
@@ -470,7 +468,7 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
     TXN page is reused, TRX_UNDO_PAGE_FREE will be reset, but the actual TXN
     slot will not be reset.
 
-    So TRX_UNDO_FLAGS (might use TXN_UNDO_LOG_EXT_MAGIC ?) is used to determine
+    So TRX_UNDO_FLAGS (might use TXN_SLOT_EXT_MAGIC ?) is used to determine
     if the TXN slot is never used.
   */
   /*
@@ -487,7 +485,7 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   unless it's in cleanout_safe_mode. */
   undo_hdr = undo_page + slot_addr.offset;
   hdr_flag = mtr_read_ulint(undo_hdr + TRX_UNDO_FLAGS, MLOG_1BYTE, mtr);
-  if (!(hdr_flag & TRX_UNDO_FLAG_TXN)) {
+  if (UNIV_UNLIKELY(!(hdr_flag & TRX_UNDO_FLAG_TXN))) {
     ut_print(slot_addr, UT_LOCATION_HERE, skip_fatal);
     goto undo_invalid;
   }
@@ -495,8 +493,9 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   /** ----------------------------------------------------------*/
   /** Phase 8: check the txn extension fields in txn undo header */
   /** Already check page type and txn flags. */
-  trx_undo_hdr_read_txn_slot(undo_page, undo_hdr, mtr, &txn_slot);
-  ut_print(slot_addr, UT_LOCATION_HERE, (txn_slot.magic_n == TXN_MAGIC_N));
+  txn_slot_hdr_read_txn_slot(undo_page, undo_hdr, mtr, &txn_slot);
+  ut_print(slot_addr, UT_LOCATION_HERE,
+           (txn_slot.magic_n == txn_slot_t::MAGIC_N));
 
   /** NOTES: If the extent flag is used, there might be some records's flag
   that is equal to 0, and there also might be other records's flag that's not
@@ -523,20 +522,19 @@ static bool _txn_slot_read_func(const slot_addr_t &slot_addr,
   /** Phase 10: Here the txn header is the exactly header belongs to the
   record. Then, we get txn state in txn undo header to determine what's
   the real state of the transaction. */
-  if (txn_slot.state == TXN_UNDO_LOG_ACTIVE) {
-    lizard_ut_ad(mach_read_from_2(seg_hdr + TRX_UNDO_LAST_LOG) ==
-                 slot_addr.offset);
-    lizard_ut_ad(real_trx_state == TRX_UNDO_ACTIVE ||
-                 real_trx_state == TRX_UNDO_PREPARED_80028 ||
-                 real_trx_state == TRX_UNDO_PREPARED ||
-                 real_trx_state == TRX_UNDO_PREPARED_IN_TC);
+  if (txn_slot.state == txn_slot_t::ACTIVE) {
+    ut_ad(mach_read_from_2(seg_hdr + TRX_UNDO_LAST_LOG) == slot_addr.offset);
+    ut_ad(real_trx_state == TRX_UNDO_ACTIVE ||
+          real_trx_state == TRX_UNDO_PREPARED_80028 ||
+          real_trx_state == TRX_UNDO_PREPARED ||
+          real_trx_state == TRX_UNDO_PREPARED_IN_TC);
     goto still_active;
-  } else if (txn_slot.state == TXN_UNDO_LOG_COMMITED) {
+  } else if (txn_slot.state == txn_slot_t::COMMITED) {
     goto already_commit;
-  } else if (txn_slot.state == TXN_UNDO_LOG_PURGED) {
+  } else if (txn_slot.state == txn_slot_t::PURGED) {
     goto undo_purged;
   } else {
-    lizard_ut_ad(txn_slot.state == TXN_UNDO_LOG_ERASED);
+    lizard_ut_ad(txn_slot.state == txn_slot_t::ERASED);
     goto undo_erased;
   }
 
@@ -576,7 +574,8 @@ undo_invalid:
   /** Can't never be lost if cleanout_safe_mode isn't taken into
   consideration */
   ut_a(opt_cleanout_safe_mode || guess);
-  txn_lookup->init(txn_slot, CMMT_INVALID, txn_status_t::UNDO_INVALID);
+  txn_lookup->init(txn_slot, commit_mark_t::invalid(),
+                   txn_status_t::UNDO_INVALID);
   if (!have_mtr) mtr_commit(mtr);
   return false;
 }
@@ -612,17 +611,19 @@ static std::pair<bool, txn_status_t> txn_slot_read_low(txn_rec_t *txn_rec,
     undo_addr_t undo_addr(txn_rec->undo_ptr);
     bool exist = txn_undo_logs->exist({undo_addr.space_id, undo_addr.page_no});
     if (!exist) {
-      txn_slot_t txn_slot(CMMT_INVALID,
+      commit_mark_t cmmt = commit_mark_t::invalid();
+      proposal_mark_t pmmt = proposal_mark_t::invalid();
+      txn_slot_t txn_slot(cmmt,
                           /** txn_slot.undo_ptr should be from txn undo header,
                           and it must be active state when coming here */
-                          txn_rec->undo_ptr, txn_rec->trx_id, TXN_MAGIC_N,
-                          CMMT_INVALID, TXN_UNDO_LOG_PURGED, 0, 0, false,
-                          PMMT_INVALID, {0, 0}, {0, 0});
+                          txn_rec->undo_ptr, txn_rec->trx_id,
+                          txn_slot_t::MAGIC_N, cmmt, txn_slot_t::PURGED, 0, 0,
+                          false, pmmt, {0, 0}, {0, 0});
 
-      txn_rec->scn = CMMT_INVALID.scn;
-      txn_rec->gcn = CMMT_INVALID.gcn;
+      txn_rec->scn = cmmt.scn;
+      txn_rec->gcn = cmmt.gcn;
       undo_addr_t::set_commit(&txn_rec->undo_ptr, CSR_AUTOMATIC, false);
-      txn_lookup->init(txn_slot, CMMT_INVALID, txn_status_t::UNDO_INVALID);
+      txn_lookup->init(txn_slot, cmmt, txn_status_t::UNDO_INVALID);
 
       generic_stats.txn_undo_lost_page_miss_when_safe.inc();
       return std::make_pair(false, txn_lookup->real_status);
@@ -663,8 +664,8 @@ static std::pair<bool, txn_status_t> txn_slot_read_low(txn_rec_t *txn_rec,
       break;
     case txn_status_t::UNDO_INVALID:
     default:
-      txn_rec->scn = CMMT_INVALID.scn;
-      txn_rec->gcn = CMMT_INVALID.gcn;
+      txn_rec->scn = commit_mark_t::invalid().scn;
+      txn_rec->gcn = commit_mark_t::invalid().gcn;
       undo_addr_t::set_commit(&txn_rec->undo_ptr, CSR_AUTOMATIC, false);
       break;
   }
@@ -762,13 +763,28 @@ bool txn_slot_read_guess(const slot_ptr_t slot_ptr, Cache_hint hint,
 }
 
 /**
+  precheck if txn of the row is cycled, without really reading txn
+
+  @param[in]    txn_rec     the current row to be checked
+
+  @retval       bool        true if the corresponding txn has been cycled
+*/
+static bool txn_slot_is_cycled_by_precheck(const txn_rec_t *txn_rec) {
+  if (txn_rec->is_committed()) {
+    return (txn_rec->scn < gcs_clean_cycled_position().scn);
+  }
+  return false;
+}
+
+/**
   precheck if txn of the row is purged, without really reading txn
 
   @param[in]    txn_rec     the current row to be checked
 
   @retval       bool        true if the corresponding txn has been purged
 */
-static bool txn_slot_is_purged_by_precheck(const txn_rec_t *txn_rec) {
+[[maybe_unused]] static bool txn_slot_is_purged_by_precheck(
+    const txn_rec_t *txn_rec) {
   if (txn_rec->is_committed()) {
     return (txn_rec->scn <= gcs_clean_purged_scn());
   }
@@ -815,7 +831,9 @@ bool txn_slot_is_missing_history(txn_rec_t *txn_rec, bool flashback_area,
       return true;
     }
   } else {
-    if (txn_slot_is_purged_by_precheck(txn_rec)) {
+    /** Revision:
+     * Use cycled position is more accurate and efficient than purged. */
+    if (txn_slot_is_cycled_by_precheck(txn_rec)) {
       /** Must be cleanout, so no need to lookup again */
       ut_ad(txn_rec->is_committed());
       return true;

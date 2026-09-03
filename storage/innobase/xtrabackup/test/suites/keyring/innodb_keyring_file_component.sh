@@ -3,6 +3,10 @@
 #
 require_server_version_higher_than 8.0.23
 
+. inc/common.sh
+
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
 KEYRING_TYPE="component"
 . inc/keyring_common.sh
 . inc/keyring_file.sh

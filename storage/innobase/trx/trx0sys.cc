@@ -53,8 +53,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0trx.h"
 #include "trx0undo.h"
 
-#include "lizard0erase.h"
+#include "lizard0trx0erase.h"
 #include "lizard0gcs0read0types.h"
+#include "lizard0trx0history.h"
 
 /** The transaction system */
 trx_sys_t *trx_sys = nullptr;
@@ -490,11 +491,10 @@ const uint32_t max_rseg_init_threads = 4;
 /** Creates and initializes the central memory structures for the transaction
  system. This is called when the database is started.
  @return pair of min binary heaps of rsegs to purge / erase */
-lizard::pe_heap_t trx_sys_init_at_db_start(void) {
+lizard::pe_heap_t *trx_sys_init_at_db_start(void) {
   /** Lizard: comment out */
   // purge_pq_t *purge_queue;
-  lizard::purge_heap_t *purge_heap;
-  lizard::erase_heap_t *erase_heap;
+  lizard::pe_heap_t *pe = nullptr;
   // trx_sysf_t *sys_header;
   uint64_t rows_to_undo = 0;
   const char *unit = "";
@@ -502,10 +502,7 @@ lizard::pe_heap_t trx_sys_init_at_db_start(void) {
   /* We create the min binary heap here and pass ownership to
   purge when we init the purge sub-system. Purge is responsible
   for freeing the binary heap. */
-  purge_heap = ut::new_withkey<lizard::purge_heap_t>(UT_NEW_THIS_FILE_PSI_KEY);
-  ut_a(purge_heap != nullptr);
-  erase_heap = ut::new_withkey<lizard::erase_heap_t>(UT_NEW_THIS_FILE_PSI_KEY);
-  ut_a(erase_heap != nullptr);
+  pe = lizard::history_sys->allocate_heap();
 
   if (srv_force_recovery < SRV_FORCE_NO_UNDO_LOG_SCAN) {
     /* Create the memory objects for all the rollback segments
@@ -522,9 +519,9 @@ lizard::pe_heap_t trx_sys_init_at_db_start(void) {
     using Clock_point = std::chrono::time_point<Clock>;
     Clock_point start = Clock::now();
     if (srv_rseg_init_threads > 1) {
-      trx_rsegs_parallel_init(purge_heap, erase_heap);
+      trx_rsegs_parallel_init(pe);
     } else {
-      trx_rsegs_init(purge_heap, erase_heap);
+      trx_rsegs_init(pe);
     }
     Clock_point end = Clock::now();
     const auto time_diff =
@@ -616,7 +613,7 @@ lizard::pe_heap_t trx_sys_init_at_db_start(void) {
 
   trx_sys_mutex_exit();
 
-  return std::make_pair(purge_heap, erase_heap);
+  return pe;
 }
 
 /** Creates the trx_sys instance and initializes purge_queue and mutex. */
@@ -667,7 +664,7 @@ void trx_sys_close(void) {
     return;
   }
 
-  ulint size = lizard::gcs_vision_container_size();
+  ulint size = lizard::gcs_mvcc_size();
 
   if (size > 0) {
     ib::error(ER_IB_MSG_1201) << "All read views were not closed before"
@@ -678,9 +675,7 @@ void trx_sys_close(void) {
   sess_close(trx_dummy_sess);
   trx_dummy_sess = nullptr;
 
-  trx_purge_sys_close();
-
-  lizard::trx_erase_sys_close();
+  lizard::trx_history_sys_close();
 
   /* Only prepared or active-recovered transactions may be left in the system.
   The active-recovered transactions are allowed only if we did not force to

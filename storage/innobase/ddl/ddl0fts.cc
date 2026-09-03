@@ -1281,7 +1281,7 @@ dberr_t FTS::Inserter::insert(Builder *builder,
     /** Allocate txn undo log hdr to commit scn, it will
     commit by fts_commit */
     mutex_enter(&trx->undo_mutex);
-    dberr_t error = lizard::trx_always_assign_txn_undo(trx);
+    dberr_t error = lizard::trx_always_assign_txn_slot(trx);
     mutex_exit(&trx->undo_mutex);
 
     ut_a(error == DB_SUCCESS);
@@ -1354,7 +1354,8 @@ dberr_t FTS::Inserter::insert(Builder *builder,
 
   /* Create bulk load instance */
   ins_ctx.m_btr_bulk = ut::new_withkey<Btree_load>(
-      ut::make_psi_memory_key(mem_key_ddl), aux_index, trx->id, observer);
+      ut::make_psi_memory_key(mem_key_ddl), aux_index, trx->id,
+      observer IF_DEBUG(, m_ctx.thd()));
 
   /* Create tuple for insert. */
   ins_ctx.m_tuple =

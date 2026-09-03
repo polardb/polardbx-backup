@@ -30,8 +30,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
  Created 2024-03-26 by Jianwei.zhao
  *******************************************************/
-#include <stdlib.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "data0data.h"
 #include "dict0mem.h"
@@ -116,6 +116,8 @@ ulint ibuf_dtuple_get_ordered_n_fields(const dtuple_t *entry,
   ut_ad(entry && index && !index->is_clustered() && !index->is_panda());
   assert_lizard_dict_index_gstored_check(index);
   ut_ad(dtuple_get_n_fields(entry) == index->n_fields);
+  ut_ad(dict_index_txn_layout(index) == txn_layout_t::TL_NONE ||
+        dict_index_txn_layout(index) == txn_layout_t::TL_LOTUS);
   return dtuple_get_n_fields(entry) - dict_index_n_sec_functional_fields(index);
 }
 

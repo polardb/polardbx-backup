@@ -65,13 +65,15 @@ static inline void dict_mem_fill_index_struct(
 
   index->n_v_gfields = 0;
   index->n_s_gfields = 0;
+  index->n_s_tfields = 0;
 
   /* Assign a ulint to a 4-bit-mapped field.
   Only the low-order 4 bits are assigned. */
   index->type = type;
 #ifndef UNIV_HOTBACKUP
   index->space = (unsigned int)space;
-  index->root = PAGE_MARK_NULL;
+  index->set_root(PAGE_MARK_NULL);
+  index->set_pd_capacity(0);
   index->merge_threshold = DICT_INDEX_MERGE_THRESHOLD_DEFAULT;
 #endif /* !UNIV_HOTBACKUP */
   index->table_name = table_name;

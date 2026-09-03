@@ -13,13 +13,9 @@
 # along with this program; if not, write to the Free Software
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
 
-INCLUDE(gcrypt)
-
 OPTION(WITH_VERSION_CHECK "Build with version check" ON)
 
 INCLUDE(${MYSQL_CMAKE_SCRIPT_DIR}/compile_flags.cmake)
-
-FIND_GCRYPT()
 
 CHECK_TYPE_SIZE("unsigned long" SIZEOF_UNSIGNED_LONG)
 
@@ -130,17 +126,12 @@ TARGET_LINK_LIBRARIES(xtrabackup
   master
   minchassis
   keyring_common
-  ${GCRYPT_LIBS}
+  libgcrypt
   ${ICU_LIBRARIES}
+  ${PROCPS_LIB_PATH}
   crc
   mysys
   )
-
-IF(NOT APPLE)
-  TARGET_LINK_LIBRARIES(xtrabackup
-    procps
-    )
-ENDIF()
 
  # We depend on protobuf because of the mysqlx plugin and replication.
  IF(UNIX_INSTALL_RPATH_ORIGIN_PRIV_LIBDIR)
@@ -204,7 +195,7 @@ SET_TARGET_PROPERTIES(xbstream
 
 TARGET_LINK_LIBRARIES(xbstream
   ${ZSTD_LIBRARY}
-  ${GCRYPT_LIBS}
+  libgcrypt
   mysys
   crc
   ${LZ4_LIBRARY}
@@ -231,7 +222,7 @@ SET_TARGET_PROPERTIES(xbcrypt
         )
 
 TARGET_LINK_LIBRARIES(xbcrypt
-  ${GCRYPT_LIBS}
+  libgcrypt
   mysys
   crc
   )

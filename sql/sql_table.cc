@@ -1,5 +1,6 @@
 /*
-   Copyright (c) 2000, 2022, Oracle and/or its affiliates. Copyright (c) 2023, 2024, Alibaba and/or its affiliates.
+   Copyright (c) 2000, 2022, Oracle and/or its affiliates. Copyright (c) 2023,
+   2024, Alibaba and/or its affiliates.
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -478,6 +479,8 @@ static bool is_any_check_constraints_evaluation_required(
 
 static bool check_if_field_used_by_generated_column_or_default(
     TABLE *table, const Field *field, const Alter_info *alter_info);
+
+static KEY *find_key_cs(const char *key_name, KEY *key_start, KEY *key_end);
 
 /**
   RAII class to control the atomic DDL commit on slave.
@@ -4373,6 +4376,118 @@ static bool is_field_part_of_index(const Field &field [[maybe_unused]],
 }
 
 /**
+  Find a key in key_info_buffer existed in the old table. (Either unchanged, m
+  odified, or renamed - but NOT newly added.)
+  @param[in] alter_info  Alter info structure.
+  @param[in] table       Old Table.
+  @param[in] name     key to be found
+  @return nullptr if not found
+*/
+static const KEY *find_key_from_old_table(const Alter_info *alter_info,
+                                          const TABLE *table,
+                                          const char *name) {
+  if (!name) return nullptr;
+
+  KEY *start = table->key_info;
+  KEY *end = table->key_info + table->s->keys;
+
+  // Case 1: Renamed key - new_key->name is the new name
+  for (const Alter_rename_key *rename_key : alter_info->alter_rename_key_list) {
+    if (!my_strcasecmp(system_charset_info, name, rename_key->new_name))
+      return find_key_cs(rename_key->old_name, start, end);
+  }
+  // Case 2: Same name - old table has key with this name
+  return find_key_cs(name, start, end);
+}
+
+/**
+  Scan the indexes of the new table (including the added ones), and check
+  if the field is referred by any SPC index.
+
+  @param[in] field          Field in old table.
+  @param[in] new_field      Field in new table (create field).
+  @param[in] table          Table.
+  @param[in] ha_alter_info  Alter inplace info structure.
+  @param[in] opt_spc_enable Whether SPC is enabled if not specified by secondary
+                            engine attribute.
+
+  @retval true           Field changes collation, and is indexed.
+  @retval false          Otherwise.
+ */
+static bool is_field_part_of_SPC_index(const Field &field [[maybe_unused]],
+                                       const Create_field &new_field,
+                                       const TABLE *table,
+                                       const Alter_inplace_info *ha_alter_info,
+                                       bool opt_spc_enable) {
+  assert(new_field.field == &field);
+
+  const KEY *pk = nullptr;
+  bool exist_spc = false;
+
+  for (const KEY *key = ha_alter_info->key_info_buffer;
+       key < ha_alter_info->key_info_buffer + ha_alter_info->key_count; key++) {
+    /** Check if the key is the primary key. */
+    if (!my_strcasecmp(system_charset_info, key->name, primary_key_name)) {
+      pk = key;
+      continue;
+    }
+
+    const KEY *old_key =
+        find_key_from_old_table(ha_alter_info->alter_info, table, key->name);
+
+    /** We check if the key is an SPC INDEX. There are two situations:
+     * 1. The key is newly added, key definition comes from DDL.
+     * 2. The key already exists, key definition inherits from old definition
+     */
+    bool key_def_from_ddl = (old_key == nullptr);
+
+    bool is_spc = false;
+
+    if (key_def_from_ddl) {
+      auto attr_spc = key->se_attrs.attr_spc();
+
+      if (attr_spc == komodo::dd_se_attrs_t::ATTR_NOT_FOUND && opt_spc_enable) {
+        /** Not specified by DDL , but opt_spc_enable is enabled. */
+        is_spc = true;
+      } else if (attr_spc == komodo::dd_se_attrs_t::ATTR_TRUE) {
+        /** Specified by DDL. */
+        is_spc = true;
+      }
+    } else {
+      auto attr_spc = old_key->se_attrs.attr_spc();
+
+      /* Field change might lead to INDEX recreation, check opt_spc_enable. */
+      if (opt_spc_enable || attr_spc == komodo::dd_se_attrs_t::ATTR_TRUE) {
+        is_spc = true;
+      }
+    }
+
+    if (!is_spc) continue;
+
+    /** Check if the field is part of the SPC INDEX. */
+    exist_spc = true;
+    for (const KEY_PART_INFO *part = key->key_part;
+         part < key->key_part + key->user_defined_key_parts; part++) {
+      if (get_field_by_index(ha_alter_info->alter_info, part->fieldnr) ==
+          &new_field)
+        return true;
+    }
+  }
+
+  /** Column changed in PK should be regarded as change in SPC INDEX. */
+  if (pk && exist_spc) {
+    for (const KEY_PART_INFO *part = pk->key_part;
+         part < pk->key_part + pk->user_defined_key_parts; part++) {
+      if (get_field_by_index(ha_alter_info->alter_info, part->fieldnr) ==
+          &new_field)
+        return true;
+    }
+  }
+
+  return false;
+}
+
+/**
   Scan the fields used in partition expressions of the new table (including
   the added ones), and check if the field is used by a partitioning
   expression.
@@ -7277,8 +7392,8 @@ static bool prepare_key(
 
   /* Lizard: we convert se_attr to hint, and clear se_attr. */
   key_info->secondary_engine_attribute = NULL_CSTR;
-  key_info->se_attrs = komodo::dd_se_attrs_t(
-      key->key_create_info.m_secondary_engine_attribute);
+  key_info->se_attrs =
+      komodo::dd_se_attrs_t(key->key_create_info.m_secondary_engine_attribute);
 
 #ifndef NDEBUG
   decltype(key_info->flags) flags_before_switch = key_info->flags;
@@ -12013,6 +12128,16 @@ static bool fill_alter_inplace_info(THD *thd, TABLE *table,
                is_field_part_of_partition_expression(*field, ha_alter_info))) {
             ha_alter_info->handler_flags |=
                 Alter_inplace_info::ALTER_STORED_COLUMN_TYPE;
+          } else if (is_field_part_of_SPC_index(
+                         *field, *new_field, table, ha_alter_info,
+                         thd->variables.opt_index_format_spc_enabled)) {
+            ha_alter_info->handler_flags |=
+                Alter_inplace_info::ALTER_COLUMN_EQUAL_PACK_IN_SPC;
+            push_warning_printf(
+                thd, Sql_condition::SL_WARNING, ER_ALTER_INFO,
+                "Extending column '%s' requires table rebuild because"
+                " it is part of an SPC index",
+                field->field_name);
           } else {
             ha_alter_info->handler_flags |=
                 Alter_inplace_info::ALTER_COLUMN_EQUAL_PACK_LENGTH;

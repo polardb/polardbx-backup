@@ -182,6 +182,8 @@ class ha_innobase : public handler {
 
   int rnd_pos(uchar *buf, uchar *pos) override;
 
+  int guess_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) override;
+
   int ft_init() override;
 
   void ft_end();
@@ -326,6 +328,13 @@ class ha_innobase : public handler {
  public:
   int rename_table(const char *from, const char *to,
                    const dd::Table *from_table, dd::Table *to_table) override;
+
+  /** Analyze SPC statistics and return formatted string.
+   * @param str_out  Output string for formatted SPC statistics
+   * @retval HA_ADMIN_OK      Success
+   * @retval HA_ADMIN_FAILED  Analysis failed
+   */
+  int analyze_spc(std::string *str_out) override;
 
   int check(THD *thd, HA_CHECK_OPT *check_opt) override;
 

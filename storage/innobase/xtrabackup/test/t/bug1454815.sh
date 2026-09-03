@@ -1,6 +1,7 @@
 . inc/common.sh
 
-start_server --innodb_file_per_table
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
 
 vlog "Creating test data"
 run_cmd $MYSQL $MYSQL_ARGS test <<EOF

@@ -1911,7 +1911,8 @@ bool write_record(THD *thd, TABLE *table, COPY_INFO *info, COPY_INFO *update) {
           key_nr == table->s->next_number_index && (insert_id_for_cur_row > 0))
         goto err;
       if (table->file->ha_table_flags() & HA_DUPLICATE_POS) {
-        if (table->file->ha_rnd_pos(table->record[1], table->file->dup_ref))
+        if (table->file->ha_rnd_pos(table->record[1], table->file->dup_ref,
+                                    komodo::GM_NONE))
           goto err;
       }
       /*

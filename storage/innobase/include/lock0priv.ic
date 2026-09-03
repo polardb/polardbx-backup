@@ -48,13 +48,12 @@ static inline uint32_t lock_get_type_low(const lock_t *lock) /*!< in: lock */
   return (lock->type_mode & LOCK_TYPE_MASK);
 }
 
-static inline trx_id_t lock_clust_rec_some_has_impl(const rec_t *rec,
-                                                    const dict_index_t *index,
-                                                    const ulint *offsets) {
+static inline trx_id_t lock_clust_rec_some_has_impl(const Slice *slc,
+                                                    const dict_index_t *index) {
   ut_ad(index->is_clustered());
-  ut_ad(page_rec_is_user_rec(rec));
+  ut_ad(page_rec_is_user_rec(slc->rec()));
 
-  return (row_get_rec_trx_id(rec, index, offsets));
+  return (row_get_rec_trx_id(slc, index));
 }
 
 static inline uint32_t lock_rec_get_n_bits(const lock_t *lock) {

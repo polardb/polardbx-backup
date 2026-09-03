@@ -421,7 +421,8 @@ dberr_t dict_create_index_tree_in_mem(dict_index_t *index, trx_t *trx,
         lizard::btr_page_upgrade_root(index, page_type, expected_page_type);
 
     /** Lizard: We can only decide the root page type. */
-    index->root = {FIL_NULL, page_type};
+    index->set_root({FIL_NULL, page_type});
+    index->set_pd_capacity(lizard::dict_index_determine_pd_capacity(index));
 
     index->trx_id = trx->id;
 
@@ -439,7 +440,8 @@ dberr_t dict_create_index_tree_in_mem(dict_index_t *index, trx_t *trx,
                       expected_page_type, &mtr);
   }
 
-  index->root = root;
+  index->set_root(root);
+  index->set_pd_capacity(lizard::dict_index_determine_pd_capacity(index));
   index->trx_id = trx->id;
 
   mtr_commit(&mtr);

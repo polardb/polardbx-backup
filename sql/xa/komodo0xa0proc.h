@@ -31,7 +31,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
   Created 2023-06-20 by zanye
  *******************************************************/
 
-#ifndef komodo0xa0proc_h 
+#ifndef komodo0xa0proc_h
 #define komodo0xa0proc_h
 
 #include "sql/package/proc.h"
@@ -201,7 +201,7 @@ class Xa_proc_find_by_xid: public Xa_proc_base {
   /**
     Evoke the sql_cmd object for find_by_xid() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_find_by_xid() {}
@@ -288,7 +288,7 @@ class Xa_proc_find_by_xid_with_hint : public Xa_proc_base {
   /**
     Evoke the sql_cmd object for find_by_xid_with_hint() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   ~Xa_proc_find_by_xid_with_hint() override {}
@@ -381,7 +381,7 @@ class Xa_proc_prepare_with_trx_slot : public Xa_proc_base {
   /* Singleton instance for prepare_with_trx_slot */
   static Proc *instance();
 
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_prepare_with_trx_slot() {}
@@ -434,7 +434,7 @@ class Xa_proc_send_heartbeat : public Xa_proc_base {
   /**
     Evoke the sql_cmd object for send_heartbeat() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_send_heartbeat() {}
@@ -502,7 +502,7 @@ class Xa_proc_advance_gcn_no_flush : public Xa_proc_base {
   /**
     Evoke the sql_cmd object for advance_gcn_no_flush() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_advance_gcn_no_flush() {}
@@ -510,6 +510,76 @@ class Xa_proc_advance_gcn_no_flush : public Xa_proc_base {
   /* Proc name */
   virtual const std::string str() const override {
     return std::string("advance_gcn_no_flush");
+  }
+};
+
+/**
+  dbms_xa.advance_retention_gcn_no_flush(...)
+
+  Push up the rentention_gcn
+*/
+class Sql_cmd_xa_proc_advance_retention_gcn_no_flush
+    : public Sql_cmd_xa_proc_trans_base {
+ public:
+  explicit Sql_cmd_xa_proc_advance_retention_gcn_no_flush(
+      THD *thd, mem_root_deque<Item *> *list, const Proc *proc)
+      : Sql_cmd_xa_proc_trans_base(thd, list, proc) {}
+
+  /**
+    Implementation of Proc execution body.
+
+    @param[in]    THD           Thread context
+
+    @retval       true          Failure
+    @retval       false         Success
+  */
+  virtual bool pc_execute(THD *thd) override;
+
+  /* Inherit the default send_result */
+};
+
+class Xa_proc_advance_retention_gcn_no_flush : public Xa_proc_base {
+  using Sql_cmd_type = Sql_cmd_xa_proc_advance_retention_gcn_no_flush;
+
+  enum enum_parameter { XA_PARAM_GCN = 0, XA_PARAM_LAST };
+
+  enum_field_types get_field_type(enum_parameter param) {
+    switch (param) {
+      case XA_PARAM_GCN:
+        return MYSQL_TYPE_LONGLONG;
+      case XA_PARAM_LAST:
+        assert(0);
+    }
+    return MYSQL_TYPE_LONGLONG;
+  }
+
+ public:
+  explicit Xa_proc_advance_retention_gcn_no_flush(PSI_memory_key key)
+      : Xa_proc_base(key) {
+    /* 1. Init parameters */
+    for (size_t i = XA_PARAM_GCN; i < XA_PARAM_LAST; i++) {
+      m_parameters.assign_at(
+          i, get_field_type(static_cast<enum enum_parameter>(i)));
+    }
+
+    /* 2. Only OK or ERROR protocol packet */
+    m_result_type = Result_type::RESULT_OK;
+  }
+
+  /* Singleton instance for advance_retention_gcn_no_flush */
+  static Proc *instance();
+
+  /**
+    Invoke the sql_cmd object for advance_retention_gcn_no_flush() proc.
+  */
+  virtual Sql_cmd *invoke_cmd(THD *thd,
+                              mem_root_deque<Item *> *list) const override;
+
+  ~Xa_proc_advance_retention_gcn_no_flush() override {}
+
+  /* Proc name */
+  virtual const std::string str() const override {
+    return std::string("advance_retention_gcn_no_flush");
   }
 };
 
@@ -613,7 +683,7 @@ class Xa_proc_ac_prepare : public Xa_proc_base {
   /* Singleton instance */
   static Proc *instance();
 
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_ac_prepare() {}
@@ -703,7 +773,7 @@ class Xa_proc_ac_commit : public Xa_proc_base {
   /* Singleton instance */
   static Proc *instance();
 
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Xa_proc_ac_commit() {}

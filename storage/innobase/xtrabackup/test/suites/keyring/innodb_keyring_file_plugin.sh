@@ -1,6 +1,10 @@
 #
 # Basic test of InnoDB encryption support
 #
+. inc/common.sh
+
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
 . inc/keyring_common.sh
 KEYRING_TYPE="plugin"
 

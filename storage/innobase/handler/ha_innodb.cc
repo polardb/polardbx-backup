@@ -212,30 +212,33 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "lizard0cleanout.h"
 #include "lizard0cleanout0safe.h"
+#include "lizard0cmmt0cache.h"
 #include "lizard0data0data.h"
 #include "lizard0dict.h"
+#include "lizard0dict0mem.h"
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
-#include "lizard0mon.h"
-#include "lizard0gcs0read.h"
-#include "lizard0row.h"
-#include "lizard0gcs0scn.h"
-#include "lizard0trx0rec.h"
-#include "lizard0txn0space.h"
-#include "lizard0undo.h"
-
-#include "lizard0cmmt0cache.h"
-#include "lizard0dict0mem.h"
 #include "lizard0gcs0history.h"
+#include "lizard0gcs0read.h"
+#include "lizard0gcs0scn.h"
 #include "lizard0gp.h"
 #include "lizard0ha_innodb.h"
-#include "lizard0mysql.h"
+#include "lizard0mon.h"
+#include "lizard0rem0types.h"
+#include "lizard0row.h"
 #include "lizard0row0bamboo.h"
 #include "lizard0row0gpp.h"
+#include "lizard0row0lotus.h"
 #include "lizard0row0vers.h"
+#include "lizard0srv0cycle.h"
+#include "lizard0trx0cycle.h"
+#include "lizard0trx0history.h"
+#include "lizard0trx0rec.h"
+#include "lizard0txn0slot0undo.h"
+#include "lizard0txn0space.h"
+#include "lizard0undo.h"
 #include "lizard0undo0retent.h"
-#include "lizard0xa.h"
-#include "lizard0xa.h" // srv_stop_purge_no_heartbeat_timeout, ...
+#include "lizard0xa.h"  // srv_stop_purge_no_heartbeat_timeout, ...
 
 #include "sql/xa/komodo0xa0specification.h"
 #include "sql/dd/komodo0dd0policy0types.h"
@@ -243,6 +246,11 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "sys_vars_ext.h"
 
 #include "sql/xa/komodo0cmmt0policy.h"
+#include "log0chkp.h"
+#include "sql/komodo0handler0types.h"
+#include "lizard0dict0stats.h"
+#include "lizard0xa.h"
+#include "lizard0undo0retent.h"
 
 #ifndef UNIV_HOTBACKUP
 
@@ -837,10 +845,11 @@ static PSI_mutex_info all_innodb_mutexes[] = {
     PSI_MUTEX_KEY(gcn_order_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(gcn_persist_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(undo_hdr_hash_mutex, 0, 0, PSI_DOCUMENT_ME),
-    PSI_MUTEX_KEY(lizard_vision_list_mutex, 0, 0, PSI_DOCUMENT_ME),
+    PSI_MUTEX_KEY(mvcc_list_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(gp_sys_mutex, 0, 0, PSI_DOCUMENT_ME),
     PSI_MUTEX_KEY(gp_sys_wait_mutex, 0, 0, PSI_DOCUMENT_ME),
-    PSI_MUTEX_KEY(undo_retention_mutex, 0, 0, PSI_DOCUMENT_ME)};
+    PSI_MUTEX_KEY(history_sys_mutex, 0, 0, PSI_DOCUMENT_ME),
+    PSI_MUTEX_KEY(cycle_pq_mutex, 0, 0, PSI_DOCUMENT_ME)};
 #endif /* UNIV_PFS_MUTEX */
 
 #ifdef UNIV_PFS_RWLOCK
@@ -870,6 +879,7 @@ static PSI_rwlock_info all_innodb_rwlocks[] = {
     PSI_RWLOCK_KEY(dict_table_stats, 0, PSI_DOCUMENT_ME),
     PSI_RWLOCK_KEY(hash_table_locks, 0, PSI_DOCUMENT_ME),
     PSI_RWLOCK_KEY(commit_snapshot_rw_lock, 0, PSI_DOCUMENT_ME),
+    PSI_RWLOCK_KEY(cycle_rw_latch, 0, PSI_DOCUMENT_ME),
 };
 #endif /* UNIV_PFS_RWLOCK */
 
@@ -922,6 +932,8 @@ static PSI_thread_info all_innodb_threads[] = {
     PSI_THREAD_KEY(srv_master_thread, "ib_src_main", PSI_FLAG_SINGLETON, 0,
                    PSI_DOCUMENT_ME),
     PSI_THREAD_KEY(srv_monitor_thread, "ib_srv_mon", PSI_FLAG_SINGLETON, 0,
+                   PSI_DOCUMENT_ME),
+    PSI_THREAD_KEY(srv_cycle_thread, "ib_srv_cycle", PSI_FLAG_SINGLETON, 0,
                    PSI_DOCUMENT_ME),
     PSI_THREAD_KEY(srv_purge_thread, "ib_srv_purge", PSI_FLAG_SINGLETON, 0,
                    PSI_DOCUMENT_ME),
@@ -1221,6 +1233,9 @@ static SHOW_VAR innodb_status_variables[] = {
      SHOW_SCOPE_GLOBAL},
     {"buffer_pool_bytes_dirty",
      (char *)&export_vars.innodb_buffer_pool_bytes_dirty, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+    {"buffer_pool_dirty_ratio",
+     (char *)&export_vars.innodb_buffer_pool_dirty_ratio, SHOW_DOUBLE,
      SHOW_SCOPE_GLOBAL},
     {"buffer_pool_pages_flushed",
      (char *)&export_vars.innodb_buffer_pool_pages_flushed, SHOW_LONG,
@@ -5694,7 +5709,7 @@ static int innobase_init_files(dict_init_mode_t dict_init_mode,
     srv_start_purge_threads();
 
     uint64_t rseg_history_len;
-    while ((rseg_history_len = trx_sys->rseg_history_len.load()) != 0) {
+    while ((rseg_history_len = lizard::trx_rseg_history_len()) != 0) {
       ib::info(ER_IB_MSG_547)
           << "Waiting for purge to become empty:"
           << " current purge history len is " << rseg_history_len;
@@ -6051,7 +6066,7 @@ static int innobase_commit(handlerton *hton, /*!< in: InnoDB handlerton */
     }
 
     ut_ad(trx->txn_desc.is_cmmt_initial());
-    if (trx_is_started(trx)) {
+    if (trx_is_started(trx) && !read_only) {
       komodo::commit_policy_copy(thd, trx);
     }
 
@@ -6153,7 +6168,8 @@ static int innobase_rollback(handlerton *hton, /*!< in: InnoDB handlerton */
   if (rollback_trx ||
       !thd_test_options(thd, OPTION_NOT_AUTOCOMMIT | OPTION_BEGIN)) {
     ut_ad(trx->txn_desc.is_cmmt_initial());
-    if (trx_is_started(trx)) {
+    bool read_only = trx->read_only || trx->id == 0;
+    if (trx_is_started(trx) && !read_only) {
       komodo::commit_policy_copy(thd, trx);
     }
 
@@ -7389,6 +7405,7 @@ int ha_innobase::open(const char *name, int, uint open_flags,
 
   DBUG_TRACE;
   assert(table_share == table->s);
+  ut_ad(gpp_length == DATA_GPP_NO_LEN);
 
   thd = ha_thd();
 
@@ -11119,6 +11136,40 @@ int ha_innobase::rnd_pos(
   return error;
 }
 
+/** Fetches a row from the table based on a row reference.
+ @return 0, HA_ERR_KEY_NOT_FOUND, or error code */
+
+int ha_innobase::guess_pos(uchar *buf, /*!< in/out: buffer for the row */
+                           uchar *pos, /*!< in: primary key value of the row in
+                           the MySQL format, or the row id if the clustered
+                           index was internally generated by InnoDB; the
+                           length of data in pos has to be ref_length */
+                           komodo::guess_mode_t gmode) {
+  DBUG_TRACE;
+  DBUG_DUMP("key", pos, ref_length);
+
+  ha_statistic_increment(&System_status_var::ha_read_rnd_count);
+
+  ut_a(m_prebuilt->trx == thd_to_trx(ha_thd()));
+  
+  ut_ad(gmode != komodo::GM_NONE);
+  /* Note that we assume the length of the row reference is fixed
+  for the table, and it is == ref_length */
+  m_prebuilt->guess_ctx.init(gmode, (const uchar *)pos, ref_length);
+
+  int error = index_read(buf, pos, ref_length, HA_READ_KEY_EXACT);
+
+  m_prebuilt->guess_ctx.reset();
+
+  if (error != 0) {
+    DBUG_PRINT("error", ("Got error: %d", error));
+  } else {
+    m_start_of_scan = false;
+  }
+
+  return error;
+}
+
 /** Initialize FT index scan
  @return 0 or error number */
 
@@ -11508,6 +11559,7 @@ void ha_innobase::position(const uchar *record) {
     log_errlog(ERROR_LEVEL, ER_INNODB_DIFF_IN_REF_LEN, (ulong)len,
                (ulong)ref_length);
   }
+  komodo::gpp_write_to_ref(ref + len, m_prebuilt->gpp_no);
 }
 
 /** Set up base columns for virtual column
@@ -14446,7 +14498,8 @@ cleanup:
            index = index->next()) {
         ut_ad(index->space == table->space);
         page_no_t root = index->page_no();
-        index->root = PAGE_MARK_NULL;
+        index->set_root(PAGE_MARK_NULL);
+        index->set_pd_capacity(0);
         dict_drop_temporary_table_index(index, root);
       }
       dict_table_remove_from_cache(table);
@@ -15363,6 +15416,7 @@ bool ha_innobase::get_se_private_data(dd::Table *dd_table, bool reset) {
     dd_index_set_se_private_for_system_cols(i, 0, txn_info_t(*txn_desc));
 
     p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], FIL_PAGE_INDEX);
+    p.set(dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY], 0);
 
 #ifdef UNIV_DEBUG
     /* dd_properties shouldn't have IFT option. */
@@ -15409,9 +15463,17 @@ int ha_innobase::create(const char *name, TABLE *form,
   dict_sys mutex protection, and could be changed while creating the
   table. So we read the current value here and make all further
   decisions based on this. */
-  return (innobase_basic_ddl::create_impl(ha_thd(), name, form, create_info,
-                                          table_def, srv_file_per_table, true,
-                                          false, 0, 0, nullptr, &var_options));
+  int error = innobase_basic_ddl::create_impl(
+      ha_thd(), name, form, create_info, table_def, srv_file_per_table, true,
+      false, 0, 0, nullptr, &var_options);
+
+  if (!error && thd_sql_recycle_command(thd)) {
+    if (dd_clear_instant_table(*table_def, true, true) != DB_SUCCESS) {
+      error = HA_ERR_GENERIC;
+    }
+  }
+
+  return error;
 }
 
 /** Discards or imports an InnoDB tablespace.
@@ -15607,7 +15669,7 @@ int ha_innobase::truncate_impl(const char *name, TABLE *form,
     }
 
     if (is_instant) {
-      if (dd_clear_instant_table(*table_def, true) != DB_SUCCESS) {
+      if (dd_clear_instant_table(*table_def, true, false) != DB_SUCCESS) {
         error = HA_ERR_GENERIC;
       }
     }
@@ -18483,6 +18545,37 @@ int ha_innobase::optimize(THD *,          /*!< in: connection thread handle */
  may also assert a failure and crash the server.
  @return HA_ADMIN_CORRUPT or HA_ADMIN_OK */
 
+/**
+ * Analyze SPC statistics and return formatted string.
+ * @param str_out  Output string for formatted SPC statistics
+ * @retval HA_ADMIN_OK      Success
+ * @retval HA_ADMIN_FAILED  Analysis failed
+ */
+int ha_innobase::analyze_spc(std::string *str_out) {
+  DBUG_TRACE;
+
+  /* Check if table is discarded or missing */
+  if (dict_table_is_discarded(m_prebuilt->table)) {
+    return HA_ADMIN_FAILED;
+  }
+
+  if (m_prebuilt->table->ibd_file_missing) {
+    return HA_ADMIN_FAILED;
+  }
+
+  /* Check if table is corrupted */
+  if (m_prebuilt->table->is_corrupted()) {
+    return HA_ADMIN_FAILED;
+  }
+
+  /* Call the SPC analyze function with string output.
+   * dict_stats_analyze_table_spc acquires its own locks on the table
+   * and index structures internally. */
+  dberr_t err =
+      lizard::dict_stats_analyze_table_spc(m_prebuilt->table, str_out);
+  return (err == DB_SUCCESS) ? HA_ADMIN_OK : HA_ADMIN_FAILED;
+}
+
 int ha_innobase::check(THD *thd,                /*!< in: user thread handle */
                        HA_CHECK_OPT *check_opt) /*!< in: check options */
 {
@@ -19211,6 +19304,15 @@ int ha_innobase::external_lock(THD *thd, /*!< in: handle to the user thread */
 
   innobase_srv_conc_force_exit_innodb(trx);
 
+  /** Unbind before releasing shadow vision. */
+  dberr_t error = lizard::row_prebuilt_unbind_flashback_query(m_prebuilt);
+  if (error != DB_SUCCESS) {
+    /** Lizard: Just call **my_error** here because only lock errors will
+    be expected, see unlock_external, handler::ha_external_lock. */
+    ut_ad(error == DB_SNAPSHOT_TOO_OLD);
+    my_error(ER_SNAPSHOT_TOO_OLD, 0);
+  }
+
   /* If the MySQL lock count drops to zero we know that the current SQL
   statement has ended */
 
@@ -19235,20 +19337,17 @@ int ha_innobase::external_lock(THD *thd, /*!< in: handle to the user thread */
       //   mutex_exit(&trx_sys->mutex);
       lizard::gcs_vision_release(&trx->vision);
     }
+
+    if (trx->shadow_view.is_active()) {
+      /** Shadown vision always release after sql end. */
+      lizard::gcs_shadow_view_release(&trx->shadow_view);
+    }
   }
 
   if (!trx_is_started(trx) && lock_type != F_UNLCK &&
       (m_prebuilt->select_lock_type != LOCK_NONE ||
        m_stored_select_lock_type != LOCK_NONE)) {
     ++trx->will_lock;
-  }
-
-  dberr_t error = lizard::row_prebuilt_unbind_flashback_query(m_prebuilt);
-  if (error != DB_SUCCESS) {
-    /** Lizard: Just call **my_error** here because only lock errors will
-    be expected, see unlock_external, handler::ha_external_lock. */
-    ut_ad(error == DB_SNAPSHOT_TOO_OLD);
-    my_error(ER_SNAPSHOT_TOO_OLD, 0);
   }
 
   return 0;
@@ -19838,6 +19937,10 @@ THR_LOCK_DATA **ha_innobase::store_lock(
       //      mutex_exit(&trx_sys->mutex);
 
       lizard::gcs_vision_release(&trx->vision);
+    }
+
+    if (trx->shadow_view.is_active()) {
+      lizard::gcs_shadow_view_release(&trx->shadow_view);
     }
   }
 
@@ -21025,15 +21128,27 @@ static void innodb_adaptive_hash_index_update(
     const void *save) /*!< in: immediate result
                       from check function */
 {
-  /* Disable AHI */
-  btr_search_disable();
-  /*
   if (*(bool *)save) {
-    btr_search_enable();
+    btr_search_enable_by_sysvar(&srv_btr_search_enabled);
   } else {
-    btr_search_disable(true);
+    btr_search_disable_by_sysvar(&srv_btr_search_enabled);
   }
-  */
+}
+
+static void innodb_polarx_btree_search_mode_update(
+    THD *,            /*!< in: thread handle */
+    SYS_VAR *,        /*!< in: pointer to
+                                      system variable */
+    void *,           /*!< out: where the
+                      formal string goes */
+    const void *save) /*!< in: immediate result
+                      from check function */
+{
+  if (*(bool *)save) {
+    btr_search_enable_by_sysvar(&srv_polarx_btree_search_mode);
+  } else {
+    btr_search_disable_by_sysvar(&srv_polarx_btree_search_mode);
+  }
 }
 
 /** Update the system variable innodb_cmp_per_index using the "saved"
@@ -21985,6 +22100,8 @@ is a no-op. This function is registered as a callback with MySQL.
 static void purge_run_now_set(THD *, SYS_VAR *, void *, const void *save) {
   if (*(bool *)save && trx_purge_state() != PURGE_STATE_DISABLED) {
     trx_purge_run();
+    lizard::srv_cycle_run_debug = true;
+    lizard::srv_cycle_wakeup();
   }
 }
 
@@ -21993,6 +22110,7 @@ is a no-op. This function is registered as a callback with MySQL.
 @param[in]  save      immediate result from check function */
 static void purge_stop_now_set(THD *, SYS_VAR *, void *, const void *save) {
   if (*(bool *)save && trx_purge_state() != PURGE_STATE_DISABLED) {
+    lizard::srv_cycle_run_debug = false;
     trx_purge_stop();
   }
 }
@@ -22573,7 +22691,7 @@ static MYSQL_SYSVAR_ULONGLONG(
 
 static MYSQL_SYSVAR_BOOL(
     adaptive_hash_index, srv_btr_search_enabled, PLUGIN_VAR_OPCMDARG,
-    "Enable InnoDB adaptive hash index (enabled by default). "
+    "Enable InnoDB adaptive hash index (disabled by default). "
     " Disable with --skip-innodb-adaptive-hash-index.",
     nullptr, innodb_adaptive_hash_index_update, true);
 
@@ -22825,6 +22943,17 @@ static MYSQL_SYSVAR_BOOL(
 static MYSQL_SYSVAR_LONG(fill_factor, ddl::fill_factor, PLUGIN_VAR_RQCMDARG,
                          "Percentage of B-tree page filled during bulk insert",
                          nullptr, nullptr, 100, 10, 100, 0);
+
+static MYSQL_SYSVAR_ULONG(
+    spc_ddl_encode_threshold, ddl::spc_encode_threshold, PLUGIN_VAR_RQCMDARG,
+    "Minimum non-encoded data save ratio for prefix compression.", nullptr,
+    nullptr, 30, 10, 100, 0);
+
+static MYSQL_SYSVAR_ULONG(spc_ddl_encode_attempts, ddl::spc_encode_attempts,
+                          PLUGIN_VAR_RQCMDARG,
+                          "Maximum number of times the page can be encoded by "
+                          "using prefix compression",
+                          nullptr, nullptr, 2, 1, 100, 0);
 
 static MYSQL_SYSVAR_BOOL(
     ft_enable_diag_print, fts_enable_diag_print, PLUGIN_VAR_OPCMDARG,
@@ -23452,6 +23581,11 @@ static MYSQL_SYSVAR_BOOL(redo_log_encrypt, srv_redo_log_encrypt,
                          "Enable or disable Encryption of REDO tablespace.",
                          validate_innodb_redo_log_encrypt, nullptr, false);
 
+static MYSQL_SYSVAR_BOOL(verify_enc_checksum, srv_verify_enc_checksum,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Enable encrypted-page checksum verification before decrypt.",
+                         nullptr, NULL, false);
+
 static MYSQL_SYSVAR_BOOL(
     print_ddl_logs, srv_print_ddl_logs, PLUGIN_VAR_OPCMDARG,
     "Print all DDl logs to MySQL error log (off by default)", nullptr, nullptr,
@@ -23576,18 +23710,30 @@ static MYSQL_SYSVAR_BOOL(
     "Whether to disable ddl cleanout when  (off by default)", NULL, NULL,
     false);
 
+static MYSQL_SYSVAR_BOOL(
+    commit_cleanout_disable, lizard::opt_commit_cleanout_disable,
+    PLUGIN_VAR_OPCMDARG,
+    "Whether to disable ddl cleanout when  (off by default)", NULL, NULL,
+    false);
+
+static MYSQL_SYSVAR_BOOL(
+    count_star_cleanout_disable, lizard::opt_count_star_cleanout_disable,
+    PLUGIN_VAR_OPCMDARG,
+    "Whether to disable parallel cleanout when count star (true by default)",
+    NULL, NULL, true);
+
 static MYSQL_SYSVAR_ULONG(commit_cleanout_max_rows,
                           lizard::srv_commit_cleanout_max_rows,
                           PLUGIN_VAR_OPCMDARG, "max cleanout rows at commit",
                           NULL, NULL, lizard::Commit_cleanout::STATIC_CURSORS,
                           0, lizard::Commit_cleanout::MAX_CURSORS, 0);
 
-static MYSQL_SYSVAR_ULONG(txn_undo_page_reuse_max_percent,
-                          lizard::txn_undo_page_reuse_max_percent,
+static MYSQL_SYSVAR_ULONG(txn_slot_page_reuse_max_percent,
+                          lizard::txn_slot_page_reuse_max_percent,
                           PLUGIN_VAR_OPCMDARG,
                           "The max percent of txn undo page that can be reused",
-                          NULL, NULL, TXN_UNDO_PAGE_REUSE_MAX_PCT_DEF, 0,
-                          100, 0);
+                          NULL, NULL, TXN_SLOT_PAGE_REUSE_MAX_PCT_DEF, 0, 100,
+                          0);
 
 static MYSQL_SYSVAR_BOOL(scn_history_task_enabled,
                          lizard::srv_scn_history_task_enabled,
@@ -23614,27 +23760,27 @@ static MYSQL_SYSVAR_ULONG(
     30, 0);
 
 static MYSQL_SYSVAR_ULONG(undo_retention,
-                          lizard::Undo_retention::retention_time,
+                          lizard::srv_undo_retention_time_in_seconds,
                           PLUGIN_VAR_OPCMDARG,
                           "Retention time of undo data in seconds", NULL,
-                          lizard::Undo_retention::on_update_and_start,
-                          0, 0, UINT_MAX32, 0);
+                          lizard::undo_retention_parameter_on_update, 0, 0,
+                          UINT_MAX32, 0);
 
 static MYSQL_SYSVAR_ULONG(undo_space_supremum_size,
-                          lizard::Undo_retention::space_limit,
+                          lizard::srv_undo_retention_space_limit_in_mb,
                           PLUGIN_VAR_OPCMDARG,
                           "Upper limitation size of undo file space in MiB",
-                          lizard::Undo_retention::check_limit,
-                          lizard::Undo_retention::on_update,
+                          lizard::undo_retention_check_space_limit,
+                          lizard::undo_retention_parameter_on_update,
                           100 * 1024, 0, UINT_MAX32, 0);
 
 static MYSQL_SYSVAR_ULONG(undo_space_reserved_size,
-                          lizard::Undo_retention::space_reserve,
+                          lizard::srv_undo_retention_space_reserve_in_mb,
                           PLUGIN_VAR_OPCMDARG,
                           "Reserved (infimum) size of undo file space in MiB",
-                          lizard::Undo_retention::check_reserve,
-                          lizard::Undo_retention::on_update,
-                          0, 0, UINT_MAX32, 0);
+                          lizard::undo_retention_check_space_reserve,
+                          lizard::undo_retention_parameter_on_update, 0, 0,
+                          UINT_MAX32, 0);
 
 static MYSQL_SYSVAR_ULONG(txn_retention, lizard::txn_retention_time,
                           PLUGIN_VAR_OPCMDARG,
@@ -23721,6 +23867,12 @@ static MYSQL_SYSVAR_ULONG(
     "batch in performance_schema.data_locks.",
     NULL, NULL, 1024 * 1024, 1, 1024 * 1024 * 1024, 0);
 
+static MYSQL_SYSVAR_ULONG(
+    redo_log_file_cache_pct, redo_log_file_cache_pct,
+    PLUGIN_VAR_OPCMDARG,
+    "Percentage of redo log file cache used for redo log governor. ", NULL,
+    NULL, 50, 0, 100, 0);
+
 static MYSQL_SYSVAR_BOOL(
     index_scan_guess_clust_enabled, lizard::index_scan_guess_clust_enabled,
     PLUGIN_VAR_OPCMDARG,
@@ -23744,7 +23896,7 @@ static MYSQL_SYSVAR_ULONG(cleanout_dirty_threshold,
                           PLUGIN_VAR_OPCMDARG,
                           "Make page dirty if cleaned records are more than "
                           "threshold and page was still clean",
-                          NULL, NULL, 5, 0, 1024 * 1024, 0);
+                          NULL, NULL, 1, 0, 1024 * 1024, 0);
 
 static MYSQL_SYSVAR_BOOL(inject_stress_test_for_panda,
                          lizard::inject_stress_test_for_panda,
@@ -23777,6 +23929,17 @@ static MYSQL_SYSVAR_ULONG(dbug_panda_index_id, lizard::dbug_panda_index_id,
                           "Set index_id of a panda index for debug use.", NULL,
                           NULL, 0, 0, ULONG_MAX, 0);
 
+static MYSQL_SYSVAR_ULONG(dbug_pd_capacity, lizard::dbug_pd_capacity,
+                          PLUGIN_VAR_OPCMDARG, "Set pd_capacity for debug use.",
+                          NULL, NULL, ULINT_MAX, 0, ULINT_MAX, 0);
+
+static MYSQL_SYSVAR_UINT(
+    limit_insert_spc_encode_debug,
+    lizard::btr_cur_limit_insert_spc_encode_debug, PLUGIN_VAR_RQCMDARG,
+    "Artificially limit inserts before forcing SPC encode path (0=disabled, "
+    ">1 force encode when n_recs >= value).",
+    nullptr, nullptr, 0, 0, UINT_MAX32, 0);
+
 static MYSQL_SYSVAR_BOOL(
     dbug_gcs_enable_traverse_scn_list, lizard::dbug_gcs_enable_traverse_scn_list,
     PLUGIN_VAR_OPCMDARG,
@@ -23789,6 +23952,70 @@ static MYSQL_SYSVAR_BOOL(
     lizard::srv_quick_purge_build_prev_version, PLUGIN_VAR_OPCMDARG,
     "Whether to optimize building prev version for purge system", NULL, NULL,
     true);
+
+static MYSQL_SYSVAR_BOOL(
+    index_pos_guess_clust_enabled, lizard::index_pos_guess_clust_enabled,
+    PLUGIN_VAR_OPCMDARG,
+    "Whether to enable guess primary page no during the index merge. ", NULL,
+    NULL, true);
+
+static MYSQL_SYSVAR_UINT(query_cleanout_level, lizard::srv_query_cleanout_level,
+                         PLUGIN_VAR_OPCMDARG, "Cleanout level for query", NULL,
+                         NULL, 1, 0, 2, 0);
+
+static MYSQL_SYSVAR_BOOL(cycle_print_process_debug,
+                         lizard::srv_cycle_print_process_debug,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Whether to print process of cycle system. ", NULL,
+                         NULL, false);
+
+static MYSQL_SYSVAR_ULONG(
+    cycle_rseg_batch_size, lizard::srv_cycle_rseg_batch_size,
+    PLUGIN_VAR_OPCMDARG,
+    "Number of txn slots to cycle per rseg in one batch from the history list.",
+    nullptr, nullptr, 64, /* Default setting */
+    1,                    /* Minimum value */
+    1024, 0);             /* Maximum value */
+
+static MYSQL_SYSVAR_BOOL(
+    change_buffering_hippo_purge_enabled, ibuf_hippo_purge_enabled,
+    PLUGIN_VAR_OPCMDARG,
+    "Enable change buffering purge operations on hippo index", nullptr, nullptr,
+    false);
+
+static MYSQL_SYSVAR_BOOL(hippo_mvcc_enabled, lizard::hippo_mvcc_enabled,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Enable MVCC fast path for hippo index", nullptr,
+                         nullptr, true);
+
+static MYSQL_SYSVAR_BOOL(hippo_lock_enabled, lizard::hippo_lock_enabled,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Enable implicit lock fast path for hippo index",
+                         nullptr, nullptr, true);
+
+static MYSQL_SYSVAR_BOOL(hippo_purge_enabled, lizard::hippo_purge_enabled,
+                         PLUGIN_VAR_OPCMDARG,
+                         "Enable purge fast path for hippo index", nullptr,
+                         nullptr, true);
+
+static MYSQL_SYSVAR_BOOL(polarx_btree_search_mode, srv_polarx_btree_search_mode,
+                         PLUGIN_VAR_OPCMDARG, "Polardbx btree search mode",
+                         nullptr, innodb_polarx_btree_search_mode_update,
+                         false);
+
+static MYSQL_SYSVAR_ULONG(
+    spc_analyze_sample_percentage,
+    srv_spc_analyze_sample_percentage, PLUGIN_VAR_OPCMDARG,
+    "The percentage of leaf index pages to sample when analyzing spc table"
+    " statistics (default 100)",
+    nullptr, nullptr, 100, 0, 100, 0);
+
+static MYSQL_SYSVAR_ULONG(mark_corrupt_spc_by_space_id,
+                          lizard::srv_mark_corrupt_spc_by_space_id,
+                          PLUGIN_VAR_RQCMDARG,
+                          "Mark SPC index as corrupt for the given space_id. "
+                          "Set to SPACE_UNKNOWN (4294967295) to disable.",
+                          nullptr, nullptr, SPACE_UNKNOWN, 0, SPACE_UNKNOWN, 0);
 
 static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(api_trx_level),
@@ -23844,6 +24071,8 @@ static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(force_recovery_crash),
 #endif /* UNIV_DEBUG */
     MYSQL_SYSVAR(fill_factor),
+    MYSQL_SYSVAR(spc_ddl_encode_attempts),
+    MYSQL_SYSVAR(spc_ddl_encode_threshold),
     MYSQL_SYSVAR(ft_cache_size),
     MYSQL_SYSVAR(ft_total_cache_size),
     MYSQL_SYSVAR(ft_result_cache_limit),
@@ -24017,8 +24246,10 @@ static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(txn_cleanout_disable),
     MYSQL_SYSVAR(gpp_cleanout_disable),
     MYSQL_SYSVAR(ddl_cleanout_disable),
+    MYSQL_SYSVAR(commit_cleanout_disable),
+    MYSQL_SYSVAR(count_star_cleanout_disable),
     MYSQL_SYSVAR(commit_cleanout_max_rows),
-    MYSQL_SYSVAR(txn_undo_page_reuse_max_percent),
+    MYSQL_SYSVAR(txn_slot_page_reuse_max_percent),
     MYSQL_SYSVAR(scn_history_interval),
     MYSQL_SYSVAR(scn_history_task_enabled),
     MYSQL_SYSVAR(scn_history_keep_days),
@@ -24037,6 +24268,7 @@ static SYS_VAR *innobase_system_variables[] = {
     MYSQL_SYSVAR(commit_snapshot_search_enabled),
     MYSQL_SYSVAR(vision_use_commit_snapshot_debug),
     MYSQL_SYSVAR(pfs_data_locks_max_locks_per_batch),
+    MYSQL_SYSVAR(redo_log_file_cache_pct),
     MYSQL_SYSVAR(index_scan_guess_clust_enabled),
     MYSQL_SYSVAR(index_purge_guess_clust_enabled),
     MYSQL_SYSVAR(index_lock_guess_clust_enabled),
@@ -24048,10 +24280,24 @@ static SYS_VAR *innobase_system_variables[] = {
 #ifdef UNIV_DEBUG
     MYSQL_SYSVAR(dbug_gpp_no),
     MYSQL_SYSVAR(dbug_panda_index_id),
+    MYSQL_SYSVAR(dbug_pd_capacity),
+    MYSQL_SYSVAR(limit_insert_spc_encode_debug),
     MYSQL_SYSVAR(dbug_gcs_enable_traverse_scn_list),
 #endif /* UNIV_DEBUG */
     MYSQL_SYSVAR(encrypt_algorithm),
     MYSQL_SYSVAR(quick_purge_build_prev_version),
+    MYSQL_SYSVAR(index_pos_guess_clust_enabled),
+    MYSQL_SYSVAR(query_cleanout_level),
+    MYSQL_SYSVAR(cycle_print_process_debug),
+    MYSQL_SYSVAR(cycle_rseg_batch_size),
+    MYSQL_SYSVAR(change_buffering_hippo_purge_enabled),
+    MYSQL_SYSVAR(hippo_mvcc_enabled),
+    MYSQL_SYSVAR(hippo_lock_enabled),
+    MYSQL_SYSVAR(hippo_purge_enabled),
+    MYSQL_SYSVAR(polarx_btree_search_mode),
+    MYSQL_SYSVAR(spc_analyze_sample_percentage),
+    MYSQL_SYSVAR(mark_corrupt_spc_by_space_id),
+    MYSQL_SYSVAR(verify_enc_checksum),
     nullptr};
 
 mysql_declare_plugin(innobase){

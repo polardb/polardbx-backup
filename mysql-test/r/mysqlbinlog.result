@@ -54,6 +54,8 @@ SET TIMESTAMP=#/*!*/;
 /*!80032 SET @@session.opt_flashback_area=0*//*!*/;
 /*!80032 SET @@session.opt_index_format_gpp_enabled=1*//*!*/;
 /*!80032 SET @@session.opt_index_format_panda_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_hippo_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_spc_enabled=0*//*!*/;
 create table t1 (word varchar(20))
 /*!*/;
 SET @@session.innodb_commit_seq=##/*!*/;
@@ -68,6 +70,8 @@ SET TIMESTAMP=#/*!*/;
 /*!80032 SET @@session.opt_flashback_area=0*//*!*/;
 /*!80032 SET @@session.opt_index_format_gpp_enabled=1*//*!*/;
 /*!80032 SET @@session.opt_index_format_panda_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_hippo_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_spc_enabled=0*//*!*/;
 create table t2 (id int auto_increment not null primary key)
 /*!*/;
 SET @@session.innodb_commit_seq=##/*!*/;
@@ -491,6 +495,8 @@ SET TIMESTAMP=#/*!*/;
 /*!80032 SET @@session.opt_flashback_area=0*//*!*/;
 /*!80032 SET @@session.opt_index_format_gpp_enabled=1*//*!*/;
 /*!80032 SET @@session.opt_index_format_panda_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_hippo_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_spc_enabled=0*//*!*/;
 create table t1 (word varchar(20))
 /*!*/;
 SET @@session.innodb_commit_seq=##/*!*/;
@@ -505,6 +511,8 @@ SET TIMESTAMP=#/*!*/;
 /*!80032 SET @@session.opt_flashback_area=0*//*!*/;
 /*!80032 SET @@session.opt_index_format_gpp_enabled=1*//*!*/;
 /*!80032 SET @@session.opt_index_format_panda_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_hippo_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_spc_enabled=0*//*!*/;
 create table t2 (id int auto_increment not null primary key)
 /*!*/;
 SET @@session.innodb_commit_seq=##/*!*/;
@@ -957,6 +965,8 @@ SET @@session.collation_database=DEFAULT/*!*/;
 /*!80032 SET @@session.opt_flashback_area=0*//*!*/;
 /*!80032 SET @@session.opt_index_format_gpp_enabled=1*//*!*/;
 /*!80032 SET @@session.opt_index_format_panda_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_hippo_enabled=1*//*!*/;
+/*!80032 SET @@session.opt_index_format_spc_enabled=0*//*!*/;
 create table t1 (a varchar(64) character set utf8)
 /*!*/;
 SET @@session.innodb_commit_seq=##/*!*/;

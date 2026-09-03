@@ -113,6 +113,8 @@ bool have_gtid_slave = false;
 bool have_unsafe_ddl_tables = false;
 bool have_rocksdb = false;
 bool have_keyring_component = false;
+bool have_ftrunc_lock = false;
+bool ftrunc_locked = false;
 
 bool slave_auto_position = false;
 
@@ -294,6 +296,22 @@ static int read_mysql_variables_from_result(MYSQL_RES *mysql_result,
   return rows_read;
 }
 
+/*********************************************************************//**
+ Get server_id from MySQL instance.
+ @param[out] out_server_id  server_id value
+ @return true on success, false on failure */
+bool get_mysql_server_id(uint32_t *out_server_id) {
+  char *value = read_mysql_one_value(mysql_connection,
+                                     "SELECT @@server_id");
+  if (!value) {
+    xb::error() << "Failed to get server_id from MySQL";
+    return false;
+  }
+  *out_server_id = strtoul(value, NULL, 10);
+  free(value);
+  return true;
+}
+
 void read_mysql_variables(MYSQL *connection, const char *query,
                           mysql_variable *vars, bool vertical_result) {
   MYSQL_RES *mysql_result = xb_mysql_query(connection, query, true);
@@ -458,12 +476,14 @@ bool get_mysql_vars(MYSQL *connection) {
   char *relay_log_info_repository_var = nullptr;
   char *innodb_redo_log_encrypt_var = nullptr;
   char *innodb_undo_log_encrypt_var = nullptr;
+  char *innodb_verify_enc_checksum_var = nullptr;
   char *server_plugin_dir_var = nullptr;
   char *server_uuid_var = nullptr;
   char *rocksdb_datadir_var = nullptr;
   char *rocksdb_wal_dir_var = nullptr;
   char *rocksdb_disable_file_deletions_var = nullptr;
   char *polardbx_engine_version = nullptr;
+  char *have_ftrunc_lock_var = nullptr;
 
   unsigned long server_version = mysql_get_server_version(connection);
 
@@ -494,18 +514,24 @@ bool get_mysql_vars(MYSQL *connection) {
       {"relay_log_info_repository", &relay_log_info_repository_var},
       {"innodb_redo_log_encrypt", &innodb_redo_log_encrypt_var},
       {"innodb_undo_log_encrypt", &innodb_undo_log_encrypt_var},
+      {"innodb_verify_enc_checksum", &innodb_verify_enc_checksum_var},
       {"server_uuid", &server_uuid_var},
       {"plugin_dir", &server_plugin_dir_var},
       {"rocksdb_datadir", &rocksdb_datadir_var},
       {"rocksdb_wal_dir", &rocksdb_wal_dir_var},
       {"rocksdb_disable_file_deletions", &rocksdb_disable_file_deletions_var},
       {"polardbx_engine_version", &polardbx_engine_version},
+      {"have_ftrunc_lock", &have_ftrunc_lock_var},
       {nullptr, nullptr}};
 
   read_mysql_variables(connection, "SHOW VARIABLES", mysql_vars, true);
 
   if (have_backup_locks_var != NULL && !opt_no_backup_locks) {
     have_backup_locks = true;
+  }
+
+  if (have_ftrunc_lock_var != NULL && opt_lock_ftrunc) {
+    have_ftrunc_lock = true;
   }
 
   if (lock_wait_timeout_var != NULL) {
@@ -640,6 +666,12 @@ bool get_mysql_vars(MYSQL *connection) {
     } else {
       srv_redo_log_encrypt = false;
     }
+  }
+
+  if (!check_if_param_set("innodb_verify_enc_checksum") &&
+      innodb_verify_enc_checksum_var) {
+    srv_verify_enc_checksum =
+        (strcmp(innodb_verify_enc_checksum_var, "ON") == 0);
   }
 
   if (!check_if_param_set("innodb_undo_log_encrypt") &&
@@ -2068,7 +2100,8 @@ char *get_xtrabackup_info(MYSQL *connection) {
                      "incremental = %s\n"
                      "format = %s\n"
                      "compressed = %s\n"
-                     "encrypted = %s\n",
+                     "encrypted = %s\n"
+                     "server_id = %u\n",
                      uuid,                           /* uuid */
                      opt_history ? opt_history : "", /* name */
                      tool_name,                      /* tool_name */
@@ -2091,7 +2124,8 @@ char *get_xtrabackup_info(MYSQL *connection) {
                      xtrabackup_incremental ? "Y" : "N", /* incremental */
                      xb_stream_format_name[xtrabackup_stream_fmt], /* format */
                      xtrabackup_compress ? "compressed" : "N", /* compressed */
-                     xtrabackup_encrypt ? "Y" : "N");          /* encrypted */
+                     xtrabackup_encrypt ? "Y" : "N",           /* encrypted */
+                     backup_server_id);                        /* server_id */
 
   ut_a(ret != 0);
 
@@ -2337,7 +2371,9 @@ bool write_backup_config_file() {
     << "innodb_redo_log_encrypt=" << (srv_redo_log_encrypt ? "ON" : "OFF")
     << "\n"
     << "innodb_undo_log_encrypt=" << (srv_undo_log_encrypt ? "ON" : "OFF")
-    << "\n";
+    << "\n"
+    << "innodb_verify_enc_checksum="
+    << (srv_verify_enc_checksum ? "ON" : "OFF") << "\n";
 
   if (innobase_buffer_pool_filename) {
     s << "innodb_buffer_pool_filename=" << innobase_buffer_pool_filename
@@ -2672,3 +2708,49 @@ bool print_instant_versioned_tables(MYSQL *connection) {
   return ret;
 }
 
+/*********************************************************************/ /**
+ Acquire ftrunc lock. This function handles compatibility with older MySQL
+ versions that may not have the dbms_lock stored procedure.
+ If the procedure doesn't exist, returns false immediately.
+ Otherwise, uses execute_query_with_timeout to acquire the lock with retry.
+ @param[in]  connection  MySQL connection handle
+ @return     false if lock was acquired successfully or procedure doesn't exist,
+             true if other error occurred */
+bool acquire_ftrunc_lock(MYSQL *connection) {
+  /* If MySQL doesn't support ftrunc lock, exit early */
+  if (!have_ftrunc_lock) {
+    ftrunc_locked = false;
+    return false;
+  }
+
+  const char *query = "CALL dbms_lock.acquire_s_ftrunc()";
+
+  /* Use execute_query_with_timeout for timeout and retry handling */
+  bool success = execute_query_with_timeout(connection, query, opt_ftrunc_lock_timeout,
+                                            opt_ftrunc_lock_retry_count);
+
+  if (success) {
+    xb::info() << "Ftrunc lock acquired successfully.";
+    ftrunc_locked = true;
+    return false;
+  } else {
+    /* Get the error code immediately after execute_query_with_timeout */
+    uint final_err = mysql_errno(connection);
+    xb::error() << "Failed to acquire ftrunc lock after retries: " << final_err
+                << " (" << mysql_errno_to_sqlstate(final_err) << ") "
+                << mysql_error(connection);
+    ftrunc_locked = false;
+    return true;
+  }
+}
+
+/*********************************************************************/ /**
+ Release ftrunc lock. This function handles compatibility with older MySQL
+ versions that may not have the dbms_lock stored procedure.
+ @param[in]  connection  MySQL connection handle */
+void release_ftrunc_lock(MYSQL *connection) {
+  if (ftrunc_locked) {
+    xb_mysql_query(connection, "CALL dbms_lock.release_ftrunc()", false);
+    ftrunc_locked = false;
+  }
+}

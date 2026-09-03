@@ -487,23 +487,24 @@ void gp_wait_suspend_thread(trx_t *trx) {
   @retval         true    visible = true
   @retval         false
 */
-bool gp_clust_or_panda_rec_cons_read_sees(
-    trx_t *trx, const rec_t *rec, dict_index_t *index, const ulint *offsets,
-    btr_pcur_t *pcur, lizard::Vision *vision, dberr_t *error) {
+bool gp_clust_or_panda_rec_cons_read_sees(trx_t *trx, const Slice *slc,
+                                          dict_index_t *index, btr_pcur_t *pcur,
+                                          lizard::Vision *vision,
+                                          dberr_t *error) {
 #ifdef UNIV_DEBUG
   bool looped = false;
 #endif
   ut_ad(!index->table->is_temporary());
   ut_ad(index->is_clustered() || index->is_panda());
-  ut_ad(page_rec_is_user_rec(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  ut_ad(page_rec_is_user_rec(slc->rec()));
+  ut_ad(slc->is_positioned(index));
   ut_ad(vision->is_asof_gcn());
-  ut_ad(lizard::pcur_position_validate(pcur, rec, index));
+  ut_ad(lizard::pcur_position_validate(pcur, slc->rec(), index));
 
   const txn_layout_t layout = dict_index_txn_layout(index);
   ut_ad(txn_layout_is_arranged(layout));
 
-  txn_rec_t txn_rec(rec, index, offsets, layout);
+  txn_rec_t txn_rec(slc, index, layout);
   Cleanout_ctx_t cctx(trx, pcur);
 
   /** Try to see optimistically. */

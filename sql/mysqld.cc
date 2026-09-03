@@ -694,6 +694,7 @@ MySQL clients support the protocol:
 
 #include "errmsg.h"  // init_client_errs
 #include "ft_global.h"
+#include "sql/enc_checksum/enc_checksum.h"
 #ifdef _WIN32
 #include "jemalloc_win.h"
 #endif
@@ -9653,6 +9654,13 @@ static int show_resource_group_support(THD *, SHOW_VAR *var, char *buf) {
   return 0;
 }
 
+static int show_enc_checksum_active(THD *, SHOW_VAR *var, char *buf) {
+  var->type = SHOW_BOOL;
+  var->value = buf;
+  *(pointer_cast<bool *>(buf)) = enc_checksum::Enc_checksum_is_active();
+  return 0;
+}
+
 SHOW_VAR status_vars[] = {
     {"Aborted_clients", (char *)&aborted_threads, SHOW_LONG, SHOW_SCOPE_GLOBAL},
     {"Aborted_connects", (char *)&show_aborted_connects, SHOW_FUNC,
@@ -10013,6 +10021,8 @@ SHOW_VAR status_vars[] = {
      SHOW_SCOPE_GLOBAL},
     {"Reload_slave", (char *)im::reload_entry_status, SHOW_ARRAY,
      SHOW_SCOPE_ALL},
+    {"enc_checksum_active", (char *)&show_enc_checksum_active, SHOW_FUNC,
+     SHOW_SCOPE_GLOBAL},
     {NullS, NullS, SHOW_LONG, SHOW_SCOPE_ALL}};
 
 void add_terminator(vector<my_option> *options) {

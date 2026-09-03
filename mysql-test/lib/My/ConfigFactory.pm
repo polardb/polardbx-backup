@@ -329,6 +329,7 @@ my @mysqld_rules = (
   { 'loose-caching_sha2_password_auto_generate_rsa_keys' => "0" },
   { 'opt_index_format_panda_enabled' => "1" },
   { 'innodb_inject_stress_test_for_panda' => "1" },
+  { 'opt_index_format_hippo_enabled' => "1" },
 
   { '#mtr_basedir' => sub { return shift->{ARGS}->{basedir}; }
   },

@@ -669,6 +669,7 @@ static void dd_upgrade_process_index(Index dd_index, dict_index_t *index,
   p.set(dd_index_key_strings[DD_TABLE_ID], index->table->id);
   dd_index_set_se_private_for_system_cols(dd_index, 0, txn_info_t(*txn_desc));
   p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], index->page_type());
+  p.set(dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY], index->pd_capacity);
 
   if (has_auto_inc) {
     ut_ad(auto_inc_index_name != nullptr);

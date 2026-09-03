@@ -1,1 +1,2 @@
 --initialize --innodb_page_size=4k
+--opt_index_format_hippo_enabled=false

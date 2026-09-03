@@ -490,7 +490,7 @@ bool trx_search_detach_prepare_by_xid(const XID *xid, MyXAInfo *info) {
     ut_a(trx_is_prepared_in_tc(trx));
 
     info->status = XA_status::DETACHED_PREPARE;
-    info->init_by_txn_undo(trx->id, trx_undo_get_txn(trx));
+    info->init_by_txn_undo(trx->id, trx_get_txn_undo(trx));
 
     return true;
   });
@@ -654,17 +654,27 @@ bool trx_search_history_by_xid(const XID *xid, MyXAInfo *info,
   }
 
   switch (txn_slot.state) {
-    case TXN_UNDO_LOG_COMMITED:
-    case TXN_UNDO_LOG_PURGED:
-    case TXN_UNDO_LOG_ERASED:
+    case txn_slot_t::COMMITED:
+    case txn_slot_t::PURGED:
+    case txn_slot_t::ERASED:
       if (!txn_slot.tags_allocated()) {
         /** Found old format, not support. */
         *info = MY_XA_INFO_NOT_SUPPORT;
         break;
       }
+
+#if defined UNIV_DEBUG
+      /** Purged TXN will always be reused one day. */
+      if (txn_slot.state == txn_slot_t::PURGED &&
+          DBUG_EVALUATE_IF("purged_txn_always_reused", 1, 0)) {
+        found = false;
+        break;
+      }
+#endif
+
       info->init_by_txn_slot(&txn_slot);
       break;
-    case TXN_UNDO_LOG_ACTIVE:
+    case txn_slot_t::ACTIVE:
       /** Skip txn in active state. */
       found = false;
       break;
@@ -677,7 +687,7 @@ bool trx_search_history_by_xid(const XID *xid, MyXAInfo *info,
 
 bool trx_slot_check_validity(const trx_t *trx) {
   THD *thd;
-  const txn_undo_ptr_t *undo_ptr;
+  const txn_slot_ptr_t *undo_ptr;
 
   thd = trx->mysql_thd;
   undo_ptr = &trx->rsegs.m_txn;

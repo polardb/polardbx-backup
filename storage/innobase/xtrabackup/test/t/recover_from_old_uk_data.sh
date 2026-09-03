@@ -18,6 +18,8 @@ stop_server
 rm -rf ${mysql_datadir}
 xtrabackup --move-back --target-dir=${backup_folder}
 
+# Server upgrade after restoring old backup data may take a long time
+MYSQLD_START_TIMEOUT=600
 start_server ${mysqld_additional_args}
 checksum1=718932319
 checksum2=`checksum_table test t1`

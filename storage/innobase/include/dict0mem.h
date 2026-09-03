@@ -79,7 +79,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <vector>
 
 #include "lizard0data0types.h"
-#include "lizard0txn.h"
+#include "lizard0txn0types.h"
 
 #include "sql/transaction/komodo0snapshot.h"
 
@@ -1312,6 +1312,11 @@ struct dict_index_t {
       We can't just init or modify only one of them. */
   page_mark_t root;
 
+  void set_root(const page_mark_t &root) {
+    this->root = root;
+    assert_lizard_page_mark_consistent(root);
+  }
+
   page_no_t page_no() const {
     assert_lizard_page_mark_consistent(root);
     return root.page_no;
@@ -1321,6 +1326,11 @@ struct dict_index_t {
     assert_lizard_page_mark_consistent(root);
     return root.page_type;
   }
+
+  uint16_t pd_capacity;
+  void set_pd_capacity(uint16_t capacity) { pd_capacity = capacity; }
+
+  bool is_spc() const;
 
   /** Determine if the index has been committed to the
   data dictionary.
@@ -1368,10 +1378,19 @@ struct dict_index_t {
   bool is_clustered() const {
     ut_ad(magic_n == DICT_INDEX_MAGIC_N);
 
-    return (type & DICT_CLUSTERED);
+    if (type & DICT_CLUSTERED) {
+      /** Cluster index doesn't support prefix compression. */
+      ut_ad(!is_spc());
+      return true;
+    }
+    return false;
   }
 
   bool is_panda() const;
+
+  bool is_hippo() const;
+  /** Number of stored tid fields. Only in secondary index. */
+  uint8_t n_s_tfields;
 
   /** Check whether the index is the multi-value index
   @return nonzero for multi-value index, zero for other indexes */
@@ -1618,9 +1637,10 @@ struct dict_index_t {
   @return position, ULINT_UNDEFINED if not contained */
   ulint get_sys_col_pos(ulint type) const;
 
-  /** Returns position of gpp column in an index.
+  /** Returns the position of a functional column in an secondary index.
+  @param[in] type        transactional + GPP
   @return position, ULINT_UNDEFINED if not contained */
-  ulint get_gpp_col_pos() const;
+  ulint get_sec_functional_col_pos(ulint n) const;
 
   /** Looks for column n in an index.
   @param[in]    n               column number

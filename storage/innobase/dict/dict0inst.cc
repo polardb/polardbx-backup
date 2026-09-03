@@ -234,7 +234,7 @@ bool Instant_ddl_impl<Table>::commit_instant_ddl() {
     case Instant_Type::INSTANT_ADD_DROP_COLUMN:
       trx_start_if_not_started(m_trx, true, UT_LOCATION_HERE);
       mutex_enter(&m_trx->undo_mutex);
-      if (lizard::trx_always_assign_txn_undo(m_trx) != DB_SUCCESS) {
+      if (lizard::trx_always_assign_txn_slot(m_trx) != DB_SUCCESS) {
         mutex_exit(&m_trx->undo_mutex);
         return true;
       }

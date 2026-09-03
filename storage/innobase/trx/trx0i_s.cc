@@ -519,21 +519,18 @@ thd_done:
  NUL-terminated. Returns the number of bytes that were written to "buf"
  (including the terminating NUL).
  @return end of the result */
-static ulint put_nth_field(
-    char *buf,                 /*!< out: buffer */
-    ulint buf_size,            /*!< in: buffer size in bytes */
-    ulint n,                   /*!< in: number of field */
-    const dict_index_t *index, /*!< in: index */
-    const rec_t *rec,          /*!< in: record */
-    const ulint *offsets)      /*!< in: record offsets, returned
-                               by rec_get_offsets() */
+static ulint put_nth_field(char *buf,      /*!< out: buffer */
+                           ulint buf_size, /*!< in: buffer size in bytes */
+                           ulint n,        /*!< in: number of field */
+                           const dict_index_t *index, /*!< in: index */
+                           const Slice *slc)          /*!< in: record */
 {
   const byte *data;
   ulint data_len;
   dict_field_t *dict_field;
   ulint ret;
 
-  ut_ad(rec_offs_validate(rec, nullptr, offsets));
+  ut_ad(slc->validate());
 
   if (buf_size == 0) {
     return (0);
@@ -560,9 +557,10 @@ static ulint put_nth_field(
 
   /* Here any field must be part of index key, which should not be
   added instantly, so no default value */
-  ut_ad(!rec_offs_nth_default(index, offsets, n));
+  ut_ad(!rec_offs_nth_default(index, slc->offsets(), n));
 
-  data = rec_get_nth_field(index, rec, offsets, n, &data_len);
+  ut_ad(slc->is_positioned(index));
+  data = const_cast<Slice *>(slc)->get_nth_field(index, n, &data_len);
 
   dict_field = index->get_field(n);
 
@@ -598,13 +596,13 @@ void p_s_fill_lock_data(const char **lock_data, const lock_t *lock,
 
   const buf_block_t *block;
   const page_t *page;
-  const rec_t *rec;
+  creg_t reg;
   const dict_index_t *index;
   ulint n_fields;
   char buf[TRX_I_S_LOCK_DATA_MAX_LEN];
   ulint buf_used;
   ulint i;
-  Rec_offsets rec_offsets;
+  Slice_ctx sctx;
 
   mtr_start(&mtr);
 
@@ -620,8 +618,8 @@ void p_s_fill_lock_data(const char **lock_data, const lock_t *lock,
 
   page = reinterpret_cast<const page_t *>(buf_block_get_frame(block));
 
-  rec = page_find_rec_with_heap_no(page, heap_no);
-  ut_a(rec != nullptr);
+  reg = page_find_reg_with_heap_no(page, heap_no);
+  ut_a(reg.is_not_null());
 
   index = lock_rec_get_index(lock);
 
@@ -629,15 +627,15 @@ void p_s_fill_lock_data(const char **lock_data, const lock_t *lock,
 
   ut_a(n_fields > 0);
 
-  const ulint *offsets = rec_offsets.compute(rec, index);
+  const Slice *slc = sctx.get_offsets(reg, index, ULINT_UNDEFINED);
 
   /* format and store the data */
 
   buf_used = 0;
   for (i = 0; i < n_fields; i++) {
-    buf_used += put_nth_field(buf + buf_used, sizeof(buf) - buf_used, i, index,
-                              rec, offsets) -
-                1;
+    buf_used +=
+        put_nth_field(buf + buf_used, sizeof(buf) - buf_used, i, index, slc) -
+        1;
   }
 
   *lock_data = container->cache_string(buf);

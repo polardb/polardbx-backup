@@ -62,6 +62,8 @@ Data dictionary interface */
 #include "mysql_version.h"
 
 #include "lizard0dict.h"
+#include "lizard0rem0slc.h"
+#include "lizard0rem0slc0ctx.h"
 
 #ifndef UNIV_HOTBACKUP
 class THD;
@@ -265,6 +267,8 @@ enum dd_index_keys {
   DD_INDEX_GCN,
   /** Root page type */
   DD_INDEX_PAGE_TYPE,
+  /** Page dict capacity */
+  DD_INDEX_PAGE_DICT_CAPACITY,
   /** Sentinel */
   DD_INDEX__LAST
 };
@@ -272,8 +276,8 @@ enum dd_index_keys {
 /** InnoDB private key strings for dd::Index or dd::Partition_index.
 @see dd_index_keys */
 const char *const dd_index_key_strings[DD_INDEX__LAST] = {
-    "id",  "space_id", "table_id", "root",     "trx_id",
-    "uba", "scn",      "gcn",      "page_type"};
+    "id",  "space_id", "table_id", "root",      "trx_id",
+    "uba", "scn",      "gcn",      "page_type", "page_dict_capacity"};
 
 /** InnoDB private key strings for dd::Index or dd::Partition_index.
 @see dd_index_keys */
@@ -818,8 +822,9 @@ bool dd_add_instant_columns(const dd::Table *old_dd_table,
 /** Clear the instant ADD COLUMN information of a table
 @param[in,out]  dd_table        dd::Table
 @param[in]      clear_version   true if version metadata is to be cleared
+@param[in]	new_dd          true if new meta will store into dd.
 @return DB_SUCCESS or error code */
-dberr_t dd_clear_instant_table(dd::Table &dd_table, bool clear_version);
+dberr_t dd_clear_instant_table(dd::Table &dd_table, bool clear_version, bool new_dd);
 
 /** Clear the instant ADD COLUMN information of a partition, to make it
 as a normal partition
@@ -955,8 +960,9 @@ void dd_set_autoinc(dd::Properties &se_private_data, uint64_t autoinc);
 @param[in]      system_table_name       Which dd system table to open
 @param[in,out]  table           dict_table_t obj of dd system table
 @retval the first rec of the dd system table */
-const rec_t *dd_startscan_system(THD *thd, MDL_ticket **mdl, btr_pcur_t *pcur,
-                                 mtr_t *mtr, const char *system_table_name,
+const Slice *dd_startscan_system(THD *thd, Slice_ctx *slc_ctx, MDL_ticket **mdl,
+                                 btr_pcur_t *pcur, mtr_t *mtr,
+                                 const char *system_table_name,
                                  dict_table_t **table);
 
 /** Process one mysql.metadata record and extract schema name and id
@@ -966,9 +972,8 @@ const rec_t *dd_startscan_system(THD *thd, MDL_ticket **mdl, btr_pcur_t *pcur,
 @param[in]	mtr		mini-transaction
 @param[out]	name 		name of schema
 @param[out]	id		schema_id */
-void dd_process_schema_rec(mem_heap_t *heap, const rec_t *rec,
-                           dict_table_t *dd_tables, mtr_t *mtr,
-                           std::string *name, uint64 *id);
+void dd_process_schema_rec(const Slice *slc, dict_table_t *dd_tables,
+                           mtr_t *mtr, std::string *name, uint64 *id);
 
 /** Process one mysql.tables record and get the table id, name and schema_id
 @param[in]	heap		temp memory heap
@@ -978,9 +983,9 @@ void dd_process_schema_rec(mem_heap_t *heap, const rec_t *rec,
 @param[out]	schema_id 	schema id of table
 @param[out]	name 		name of table
 @param[out]	id 		primary key of table */
-void dd_process_dd_tables_rec(mem_heap_t *heap, const rec_t *rec,
-                              dict_table_t *dd_tables, mtr_t *mtr,
-                              uint64 *schema_id, std::string *name, uint64 *id);
+void dd_process_dd_tables_rec(const Slice *slc, dict_table_t *dd_tables,
+                              mtr_t *mtr, uint64 *schema_id, std::string *name,
+                              uint64 *id);
 
 /** Process one mysql.tables record and get the dict_table_t
 @param[in]      heap            Temp memory heap
@@ -990,9 +995,11 @@ void dd_process_dd_tables_rec(mem_heap_t *heap, const rec_t *rec,
 @param[in]      mdl             MDL on the table
 @param[in]      mtr             Mini-transaction
 @retval error message, or NULL on success */
-const char *dd_process_dd_tables_rec_and_mtr_commit(
-    mem_heap_t *heap, const rec_t *rec, dict_table_t **table,
-    dict_table_t *dd_tables, MDL_ticket **mdl, mtr_t *mtr);
+const char *dd_process_dd_tables_rec_and_mtr_commit(const Slice *slc,
+                                                    dict_table_t **table,
+                                                    dict_table_t *dd_tables,
+                                                    MDL_ticket **mdl,
+                                                    mtr_t *mtr);
 /** Process one mysql.table_partitions record and get the dict_table_t
 @param[in]      heap            Temp memory heap
 @param[in,out]  rec             mysql.table_partitions record
@@ -1001,24 +1008,11 @@ const char *dd_process_dd_tables_rec_and_mtr_commit(
 @param[in]      mdl             MDL on the table
 @param[in]      mtr             Mini-transaction
 @retval error message, or NULL on success */
-const char *dd_process_dd_partitions_rec_and_mtr_commit(
-    mem_heap_t *heap, const rec_t *rec, dict_table_t **table,
-    dict_table_t *dd_tables, MDL_ticket **mdl, mtr_t *mtr);
-
-/** Process one mysql.columns record and get info to dict_col_t
-@param[in,out]  heap            Temp memory heap
-@param[in]      rec             mysql.columns record
-@param[in,out]  col             dict_col_t to fill
-@param[in,out]  table_id        Table id
-@param[in,out]  col_name        Column name
-@param[in,out]  nth_v_col       Nth v column
-@param[in]      dd_columns      dict_table_t obj of mysql.columns
-@param[in,out]  mtr             Mini-transaction
-@retval true if column is filled */
-bool dd_process_dd_columns_rec(mem_heap_t *heap, const rec_t *rec,
-                               dict_col_t *col, table_id_t *table_id,
-                               char **col_name, ulint *nth_v_col,
-                               const dict_table_t *dd_columns, mtr_t *mtr);
+const char *dd_process_dd_partitions_rec_and_mtr_commit(const Slice *slc,
+                                                        dict_table_t **table,
+                                                        dict_table_t *dd_tables,
+                                                        MDL_ticket **mdl,
+                                                        mtr_t *mtr);
 
 /** Process one mysql.columns record for virtual columns
 @param[in]      heap            temp memory heap
@@ -1030,7 +1024,7 @@ bool dd_process_dd_columns_rec(mem_heap_t *heap, const rec_t *rec,
 @param[in]      dd_columns      dict_table_t obj of mysql.columns
 @param[in]      mtr             Mini-transaction
 @retval true if virtual info is filled */
-bool dd_process_dd_virtual_columns_rec(mem_heap_t *heap, const rec_t *rec,
+bool dd_process_dd_virtual_columns_rec(mem_heap_t *heap, const Slice *slc,
                                        table_id_t *table_id, ulint **pos,
                                        ulint **base_pos, ulint *n_row,
                                        dict_table_t *dd_columns, mtr_t *mtr);
@@ -1039,7 +1033,8 @@ bool dd_process_dd_virtual_columns_rec(mem_heap_t *heap, const rec_t *rec,
 @param[in,out]  pcur            Persistent cursor
 @param[in]              mtr                     Mini-transaction
 @retval next record */
-const rec_t *dd_getnext_system_rec(btr_pcur_t *pcur, mtr_t *mtr);
+const Slice *dd_getnext_system_rec(Slice_ctx *slc_ctx, btr_pcur_t *pcur,
+                                   mtr_t *mtr);
 
 /** Process one mysql.indexes record and get the dict_index_t
 @param[in]      heap            Temp memory heap
@@ -1051,9 +1046,9 @@ const rec_t *dd_getnext_system_rec(btr_pcur_t *pcur, mtr_t *mtr);
 @param[in]      dd_indexes      dict_table_t obj of mysql.indexes
 @param[in]      mtr             Mini-transaction
 @retval true if index is filled */
-bool dd_process_dd_indexes_rec(mem_heap_t *heap, const rec_t *rec,
-                               const dict_index_t **index, MDL_ticket **mdl,
-                               dict_table_t **parent, MDL_ticket **parent_mdl,
+bool dd_process_dd_indexes_rec(const Slice *slc, const dict_index_t **index,
+                               MDL_ticket **mdl, dict_table_t **parent,
+                               MDL_ticket **parent_mdl,
                                dict_table_t *dd_indexes, mtr_t *mtr,
                                bool exclude_dd_table);
 
@@ -1067,7 +1062,7 @@ bool dd_process_dd_indexes_rec(mem_heap_t *heap, const rec_t *rec,
 @param[in]      dd_indexes      dict_table_t obj of mysql.indexes
 @param[in]      mtr             Mini-transaction
 @retval true if index is filled */
-bool dd_process_dd_partition_indexes_rec(mem_heap_t *heap, const rec_t *rec,
+bool dd_process_dd_partition_indexes_rec(const Slice *slc,
                                          const dict_index_t **index,
                                          MDL_ticket **mdl,
                                          dict_table_t **parent,
@@ -1081,8 +1076,7 @@ bool dd_process_dd_partition_indexes_rec(mem_heap_t *heap, const rec_t *rec,
 @param[in,out]  space_id        space id
 @param[in]      dd_indexes      dict_table_t obj of mysql.indexes
 @retval true if index is filled */
-bool dd_process_dd_indexes_rec_simple(mem_heap_t *heap, const rec_t *rec,
-                                      space_index_t *index_id,
+bool dd_process_dd_indexes_rec_simple(const Slice *slc, space_index_t *index_id,
                                       space_id_t *space_id,
                                       dict_table_t *dd_indexes);
 
@@ -1099,7 +1093,7 @@ bool dd_process_dd_indexes_rec_simple(mem_heap_t *heap, const rec_t *rec,
 @param[out] state           space state
 @param[in]  dd_spaces       dict_table_t obj of mysql.tablespaces
 @return true if data is retrieved */
-bool dd_process_dd_tablespaces_rec(mem_heap_t *heap, const rec_t *rec,
+bool dd_process_dd_tablespaces_rec(mem_heap_t *heap, const Slice *slc,
                                    space_id_t *space_id, char **name,
                                    uint32_t *flags, uint32_t *server_version,
                                    uint32_t *space_version, bool *is_encrypted,

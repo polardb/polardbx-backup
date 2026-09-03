@@ -91,10 +91,21 @@ static MYSQL_SYSVAR_UINT(kms_agent_port, keyring_rds::kms_agent_port_para,
                          "KMS agent port number to pass", NULL, NULL, 10,
                          0, std::numeric_limits<int>::max(), 0);
 
+static MYSQL_SYSVAR_BOOL(
+    validate_cached_key,                                /* name */
+    keyring_rds::validate_cached_key,                   /* var */
+    PLUGIN_VAR_OPCMDARG,                                /* flags */
+    "Whether to validate cached key with key from kms", /* comment */
+    NULL,                                               /* check func*/
+    NULL,                                               /* update func*/
+    false);                                             /* default*/
+
+
 static SYS_VAR *keyring_rds_system_variables[] = {
   MYSQL_SYSVAR(key_id_file_dir),
   MYSQL_SYSVAR(kms_agent_cmd),
   MYSQL_SYSVAR(command_timeout_sec),
+  MYSQL_SYSVAR(validate_cached_key),
   MYSQL_SYSVAR(kms_agent_port),
   NULL};
 

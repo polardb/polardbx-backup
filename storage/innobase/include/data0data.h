@@ -44,6 +44,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include <ostream>
 
+class Slice;
+class DSlice;
+
 /** Storage for overflow data in a big record, that is, a clustered
 index record which needs external storage of data fields */
 struct big_rec_t;
@@ -755,7 +758,7 @@ struct dtuple_t {
   @retval 0 if dtuple is equal to rec
   @retval negative if dtuple is less than rec
   @retval positive if dtuple is greater than rec */
-  int compare(const rec_t *rec, const dict_index_t *index, const ulint *offsets,
+  int compare(const dict_index_t *index, const Slice *slc,
               ulint *matched_fields) const;
 
   /** Compare a data tuple to a physical record.
@@ -766,11 +769,10 @@ struct dtuple_t {
   @retval 0 if dtuple is equal to rec
   @retval negative if dtuple is less than rec
   @retval positive if dtuple is greater than rec */
-  inline int compare(const rec_t *rec, const dict_index_t *index,
-                     const ulint *offsets) const {
+  inline int compare(const dict_index_t *index, const Slice *slc) const {
     ulint matched_fields{};
 
-    return (compare(rec, index, offsets, &matched_fields));
+    return (compare(index, slc, &matched_fields));
   }
 
   /** Get number of externally stored fields.

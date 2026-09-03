@@ -224,9 +224,9 @@ static dberr_t trx_rollback_low(trx_t *trx) {
       /* Acquire rseg mutex in order in advance */
       lizard::Trx_rseg_mutex_wrapper rseg_mutex_wrapper(trx);
 
-      /** Lizard: Deal with txn undo firstly under one mtr */
-      if (rseg_mutex_wrapper.txn_rseg_updated()) {
-        txn_undo_ptr_t *undo_ptr = &trx->rsegs.m_txn;
+        /** Lizard: Deal with txn undo firstly under one mtr */
+        if (rseg_mutex_wrapper.txn_rseg_updated()) {
+          txn_slot_ptr_t *undo_ptr = &trx->rsegs.m_txn;
 
         mtr_wrapper.start();
 
@@ -788,9 +788,9 @@ void trx_rollback_or_clean_recovered(
   /* Loop over the transaction list as long as there are
   recovered transactions to clean up or recover. */
   trx_sys_mutex_enter();
-  Tid_list_iterator iter(&lizard::gcs->tid);
+  Tid_list_iterator it(&lizard::gcs->tid);
 
-  while (iter.current(tid_rw)) {
+  while (it.current(tid_rw)) {
     std::tie(trx, tid_list) = tid_rw;
 
     ut_ad(trx && tid_list->lock_own());
@@ -810,7 +810,7 @@ void trx_rollback_or_clean_recovered(
                state == SRV_SHUTDOWN_EXIT_THREADS;
       }));
 
-      tid_list->unlock();
+      it.interrupt();
       trx_sys_mutex_exit();
 
       if (all) {
@@ -825,11 +825,11 @@ void trx_rollback_or_clean_recovered(
     if (trx_rollback_or_clean_resurrected(trx, tid_list, all)) {
       trx_sys_mutex_enter();
       tid_list->lock();
-      iter.rewind();
+      it.rewind();
       continue;
     }
 
-    iter.next();
+    it.next();
   }
   trx_sys_mutex_exit();
 

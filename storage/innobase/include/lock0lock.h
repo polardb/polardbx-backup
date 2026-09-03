@@ -296,7 +296,7 @@ list end is moved to another page.
 @param[in] block Index page
 @param[in,out] rec Record on page: this is the first record moved */
 void lock_move_rec_list_end(const buf_block_t *new_block,
-                            const buf_block_t *block, const rec_t *rec);
+                            const buf_block_t *block, creg_t reg);
 
 /** Moves the explicit locks on user records to another page if a record
  list start is moved to another page.
@@ -306,8 +306,8 @@ void lock_move_rec_list_end(const buf_block_t *new_block,
 @param[in] old_end Old previous-to-last record on new_page before the records
 were copied */
 void lock_move_rec_list_start(const buf_block_t *new_block,
-                              const buf_block_t *block, const rec_t *rec,
-                              const rec_t *old_end);
+                              const buf_block_t *block, creg_t reg,
+                              creg_t old_end);
 
 /** Updates the lock table when a page is split to the right.
 @param[in] right_block Right page
@@ -320,8 +320,7 @@ void lock_update_split_right(const buf_block_t *right_block,
 @param[in] orig_succ Original successor of infimum on the right page before
 merge
 @param[in] left_block Merged index page which will be discarded */
-void lock_update_merge_right(const buf_block_t *right_block,
-                             const rec_t *orig_succ,
+void lock_update_merge_right(const buf_block_t *right_block, creg_t orig_succ,
                              const buf_block_t *left_block);
 
 /** Updates the lock table when the root page is copied to another in
@@ -394,8 +393,7 @@ void lock_update_split_left(const buf_block_t *right_block,
 @param[in] orig_pred Original predecessor of supremum on the left page before
 merge
 @param[in] right_block Merged index page which will be discarded */
-void lock_update_merge_left(const buf_block_t *left_block,
-                            const rec_t *orig_pred,
+void lock_update_merge_left(const buf_block_t *left_block, creg_t orig_pred,
                             const buf_block_t *right_block);
 
 /** Resets the original locks on heir and replaces them with gap type locks
@@ -484,10 +482,9 @@ void lock_rec_restore_from_page_infimum(const buf_block_t *block,
     ulint flags,              /*!< in: if BTR_NO_LOCKING_FLAG
                               bit is set, does nothing */
     const buf_block_t *block, /*!< in: buffer block of rec */
-    const rec_t *rec,         /*!< in: record which should be
+    const Slice *slc,         /*!< in: record which should be
                               modified */
     dict_index_t *index,      /*!< in: clustered index */
-    const ulint *offsets,     /*!< in: rec_get_offsets(rec, index) */
     que_thr_t *thr);          /*!< in: query thread */
 /** Checks if locks of other transactions prevent an immediate modify
  (delete mark or delete unmark) of a secondary index record.
@@ -496,11 +493,11 @@ void lock_rec_restore_from_page_infimum(const buf_block_t *block,
     ulint flags,         /*!< in: if BTR_NO_LOCKING_FLAG
                          bit is set, does nothing */
     buf_block_t *block,  /*!< in/out: buffer block of rec */
-    const rec_t *rec,    /*!< in: record which should be
-                         modified; NOTE: as this is a secondary
-                         index, we always have to modify the
-                         clustered index record first: see the
-                         comment below */
+    creg_t reg,          /*!< in: record which should be
+                                   modified; NOTE: as this is a secondary
+                                   index, we always have to modify the
+                                   clustered index record first: see the
+                                   comment below */
     dict_index_t *index, /*!< in: secondary index */
     que_thr_t *thr,      /*!< in: query thread
                          (can be NULL if BTR_NO_LOCKING_FLAG) */
@@ -545,8 +542,7 @@ secondary index record.
 DB_SKIP_LOCKED, or DB_LOCK_NOWAIT */
 dberr_t lock_sec_rec_read_check_and_lock(lock_duration_t duration,
                                          const buf_block_t *block,
-                                         const rec_t *rec, dict_index_t *index,
-                                         const ulint *offsets,
+                                         const Slice *slc, dict_index_t *index,
                                          select_mode sel_mode, lock_mode mode,
                                          ulint gap_mode, que_thr_t *thr,
                                          const lock_ignore_t &ignore);
@@ -577,10 +573,9 @@ lock on the record.
 @return DB_SUCCESS, DB_SUCCESS_LOCKED_REC, DB_LOCK_WAIT, DB_DEADLOCK,
 DB_SKIP_LOCKED, or DB_LOCK_NOWAIT */
 dberr_t lock_clust_rec_read_check_and_lock(
-    lock_duration_t duration, const buf_block_t *block, const rec_t *rec,
-    dict_index_t *index, const ulint *offsets, select_mode sel_mode,
-    lock_mode mode, ulint gap_mode, que_thr_t *thr,
-    const lock_ignore_t &ignore);
+    lock_duration_t duration, const buf_block_t *block, const Slice *slc,
+    dict_index_t *index, select_mode sel_mode, lock_mode mode, ulint gap_mode,
+    que_thr_t *thr, const lock_ignore_t &ignore);
 
 /** Checks if locks of other transactions prevent an immediate read, or passing
  over by a read cursor, of a clustered index record. If they do, first tests
@@ -593,10 +588,10 @@ dberr_t lock_clust_rec_read_check_and_lock(
  @return DB_SUCCESS, DB_LOCK_WAIT, or DB_DEADLOCK */
 [[nodiscard]] dberr_t lock_clust_rec_read_check_and_lock_alt(
     const buf_block_t *block, /*!< in: buffer block of rec */
-    const rec_t *rec,         /*!< in: user record or page
-                              supremum record which should
-                              be read or passed over by a
-                              read cursor */
+    creg_t reg,               /*!< in: user record or page
+                                    supremum record which should
+                                    be read or passed over by a
+                                    read cursor */
     dict_index_t *index,      /*!< in: clustered index */
     lock_mode mode,           /*!< in: mode of the lock which
                               the read cursor should set on
@@ -610,10 +605,9 @@ dberr_t lock_clust_rec_read_check_and_lock(
  @return true if sees, or false if an earlier version of the record
  should be retrieved */
 bool lock_clust_rec_cons_read_sees(
-    const rec_t *rec,       /*!< in: user record which should be read or
+    const Slice *slc,       /*!< in: user record which should be read or
                             passed over by a read cursor */
     dict_index_t *index,    /*!< in: clustered index */
-    const ulint *offsets,   /*!< in: rec_get_offsets(rec, index) */
     btr_pcur_t *pcur,       /*!< in: current pcur that define position */
     lizard::Vision *vision, /*!< in: consistent read view */
     trx_t *trx);            /*!< in: optional trx context. */
@@ -626,12 +620,12 @@ bool lock_clust_rec_cons_read_sees(
 
  @return true if certainly sees, or false if an earlier version of the
  clustered index record might be needed */
-[[nodiscard]] bool lock_sec_rec_cons_read_sees(
-    const rec_t *rec,          /*!< in: user record which
-                               should be read or passed over
-                               by a read cursor */
-    const dict_index_t *index, /*!< in: index */
-    const lizard::Vision *vision);   /*!< in: consistent read view */
+[[nodiscard]] bool lock_sec_rec_cons_read_sees_slow(
+    const rec_t *rec,              /*!< in: user record which
+                                   should be read or passed over
+                                   by a read cursor */
+    const dict_index_t *index,     /*!< in: index */
+    const lizard::Vision *vision); /*!< in: consistent read view */
 /** Locks the specified database table in the mode given. If the lock cannot
  be granted immediately, the query thread is put to wait.
  @return DB_SUCCESS, DB_LOCK_WAIT, or DB_DEADLOCK */
@@ -783,9 +777,9 @@ bool has_to_wait(const lock_t *lock1, const lock_t *lock2,
 @param[in] index Index
 @param[in] offsets Rec_get_offsets(rec, index)
 @param[in] next_trx_id value received from trx_sys_get_next_trx_id_or_no() */
-void lock_report_trx_id_insanity(trx_id_t trx_id, const rec_t *rec,
+void lock_report_trx_id_insanity(trx_id_t trx_id, const Slice *slc,
                                  const dict_index_t *index,
-                                 const ulint *offsets, trx_id_t next_trx_id);
+                                 trx_id_t next_trx_id);
 
 /** Prints info of locks for all transactions.
 @param[in]  file   file where to print */
@@ -927,8 +921,8 @@ Emits an error otherwise.
 @param[in]  index    The index which contained the rec
 @param[in]  offsets  The result of rec_get_offsets(rec, index)
 @return true iff ok */
-bool lock_check_trx_id_sanity(trx_id_t trx_id, const rec_t *rec,
-                              const dict_index_t *index, const ulint *offsets);
+bool lock_check_trx_id_sanity(trx_id_t trx_id, const Slice *slc,
+                              const dict_index_t *index);
 
 #ifdef UNIV_DEBUG
 /** Check if the transaction holds an exclusive lock on a record.
@@ -1135,8 +1129,8 @@ set on the record, sets one for it.
 @param[in]  rec       user record on page
 @param[in]  index     index of record
 @param[in]  offsets   rec_get_offsets(rec, index) */
-void lock_rec_convert_impl_to_expl(const buf_block_t *block, const rec_t *rec,
-                                   dict_index_t *index, const ulint *offsets,
+void lock_rec_convert_impl_to_expl(const buf_block_t *block, const Slice *slc,
+                                   dict_index_t *index,
                                    const trx_t *optional_trx);
 
 /** Removes a record lock request, waiting or granted, from the queue. */

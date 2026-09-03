@@ -2178,7 +2178,7 @@ static bool buf_LRU_block_remove_hashed(buf_page_t *bpage, bool zip,
 
         const ulint type = fil_page_get_type(frame);
 
-        if ((type == FIL_PAGE_INDEX || type == FIL_PAGE_RTREE) &&
+        if ((fil_page_type_is_btree_index(type) || type == FIL_PAGE_RTREE) &&
             page_is_leaf(frame)) {
           uint32_t space_id = bpage->id.space();
 

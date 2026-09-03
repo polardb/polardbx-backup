@@ -246,7 +246,6 @@ void SCN::scn_list_t::remove_list(trx_t *trx) {
   return;
 }
 
-#ifdef UNIV_DEBUG
 // Get min active scn by traversing list with lock.
 scn_t SCN::scn_list_t::traverse_min_active_scn() const {
   ut_ad(lock_own());
@@ -256,7 +255,6 @@ scn_t SCN::scn_list_t::traverse_min_active_scn() const {
                                             : min_active_trx->txn_desc.cmmt.scn;
   return min_scn;
 }
-#endif
 
 /** Check min active scn is valid. */
 bool SCN::scn_list_t::check_min_active_scn() const {

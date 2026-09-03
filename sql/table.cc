@@ -1569,6 +1569,7 @@ static int open_binary_frm(THD *thd, TABLE_SHARE *share,
 
   for (i = 0; i < keys; i++, keyinfo++) {
     keyinfo->table = nullptr;  // Updated in open_frm
+    keyinfo->se_attrs = komodo::dd_se_attrs_t();
     if (new_frm_ver >= 3) {
       keyinfo->flags = (uint)uint2korr(strpos) ^ HA_NOSAME;
       keyinfo->key_length = (uint)uint2korr(strpos + 2);
@@ -4187,7 +4188,7 @@ void TABLE::reset() {
   all_partitions_pruned_away = false;
   reginfo.not_exists_optimize = false;
   reginfo.impossible_range = false;
-  m_record_buffer = Record_buffer{0, 0, nullptr};
+  m_record_buffer = Record_buffer{0, 0, 0, nullptr};
   memset(const_key_parts, 0, sizeof(key_part_map) * s->keys);
   insert_values = nullptr;
   autoinc_field_has_explicit_non_null_value = false;

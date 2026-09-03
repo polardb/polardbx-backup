@@ -78,7 +78,7 @@ class Btree_load : private ut::Non_copyable {
   @param[in]    trx_id                  Transaction id.
   @param[in]    observer                Flush observer */
   Btree_load(dict_index_t *index, trx_id_t trx_id,
-             Flush_observer *observer) noexcept;
+             Flush_observer *observer IF_DEBUG(, const THD *thd)) noexcept;
 
   /** Destructor */
   ~Btree_load() noexcept;
@@ -188,6 +188,9 @@ class Btree_load : private ut::Non_copyable {
   bulk load operation to ensure that the online status of the
   index does not change */
   IF_DEBUG(unsigned m_index_online{};)
+
+  /** THD of the DDL Context. Used for sync points. */
+  IF_DEBUG(const THD *m_thd{};)
 };
 
 #endif /* btr0load_h */

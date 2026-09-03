@@ -96,9 +96,8 @@ extern void txn_rec_execute_when_query(txn_rec_t *txn_rec,
   @param[in/out]  block     buffer block of the record
   @param[in/out]  mtr       mini-transaction
 */
-extern void txn_rec_cleanout_when_modify(const trx_id_t trx_id, rec_t *rec,
+extern void txn_rec_cleanout_when_modify(const trx_id_t trx_id, Slice *slc,
                                          const dict_index_t *index,
-                                         const ulint *offsets,
                                          const txn_layout_t &layout,
                                          const buf_block_t *block, mtr_t *mtr);
 

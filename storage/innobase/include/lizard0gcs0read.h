@@ -36,12 +36,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0gcs0read0types.h"
 #include "univ.i"
 
-/** How many lists in CVision */
-#define VISION_CONTAINER_N_LISTS 32
+/** How many lists in MVCC */
+#define MVCC_N_LISTS 32
 
 #ifdef UNIV_PFS_MUTEX
-/* Vision container list mutex key */
-extern mysql_pfs_key_t lizard_vision_list_mutex_key;
+/* MVCC list mutex key */
+extern mysql_pfs_key_t mvcc_list_mutex_key;
 #endif
 
 namespace lizard {
@@ -52,7 +52,7 @@ namespace lizard {
 /** Only verify commit snapshot correct. */
 extern bool srv_vision_use_commit_snapshot_debug;
 
-class CVision {
+class MVCC {
   typedef UT_LIST_BASE_NODE_T(Vision, list) vision_list_t;
 
   class VisionList {
@@ -92,29 +92,25 @@ class CVision {
   };
 
  public:
-  explicit CVision(ulint _n_lists);
+  explicit MVCC(ulint _n_lists);
 
-  /**
-    Add a element.
-
-    @param[in]		the transaction to assign vision
-  */
-  void vision_open(trx_t *trx);
-
+  /** Open a new vision
+   *
+   * @param[in/out]		vision
+   * @param[in]			transaction creator */
+  void vision_open(Vision *vision, trx_id_t creator_trx_id);
   /**
     Release the corresponding element.
 
     @param[in]		the element will be released
   */
   void vision_release(Vision *vision);
-
   /**
-    Get the earliest undestructed element.
+    Get the earliest vision, return newest scn if not exist.
 
-    @param[out]		the earliest entry undestructed element
+    @retval	earliest vision snapshot scn.
   */
-  void clone_oldest_vision(
-      Vision *vision IF_DEBUG(, bool enable_traverse = false));
+  scn_t clone_oldest_vision();
 
   /**
     Get total size of all active vision
@@ -127,9 +123,9 @@ class CVision {
 
  private:
   /** Disable copy */
-  CVision(CVision const &) = delete;
-  CVision(CVision const &&) = delete;
-  void operator=(CVision const &) = delete;
+  MVCC(MVCC const &) = delete;
+  MVCC(MVCC const &&) = delete;
+  void operator=(MVCC const &) = delete;
 
  private:
   /** How many partitioned lists */

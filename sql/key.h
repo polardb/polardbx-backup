@@ -170,7 +170,7 @@ class KEY {
   // the struct
   LEX_CSTRING engine_attribute{nullptr, 0};
   LEX_CSTRING secondary_engine_attribute{nullptr, 0};
-  komodo::dd_se_attrs_t se_attrs;
+  komodo::dd_se_attrs_t se_attrs{};  // Be aware of the uninitialized problem.
 
  private:
   /**

@@ -78,6 +78,7 @@ bool Sql_cmd_xa_commit::execute(THD *thd) {
       my_ok(thd);
     }
   }
+  thd->cpolicy_ctx.reset();
   return st;
 }
 
@@ -89,8 +90,6 @@ bool Sql_cmd_xa_commit::trans_xa_commit(THD *thd) {
 
   /* Inform clone handler of XA operation. */
   Clone_handler::XA_Operation xa_guard(thd);
-
-  raii::Sentry<> cp_ctx_guard{[&]() -> void { thd->cpolicy_ctx.reset(); }};
 
   if (!xid_state->has_same_xid(this->m_xid)) {
     return this->process_detached_xa_commit(thd);
@@ -114,8 +113,6 @@ bool Sql_cmd_xa_commit::process_attached_xa_commit(THD *thd) const {
     if ((res = r)) my_error(r == 1 ? ER_XA_RBROLLBACK : ER_XAER_RMERR, MYF(0));
   } else if (xid_state->has_state(XID_STATE::XA_PREPARED) &&
              m_xa_opt == XA_NONE) {
-    thd->cpolicy_ctx.activate_xa_commit(thd->variables.innodb_commit_gcn);
-
     MDL_request mdl_request;
 
     /*
@@ -201,7 +198,6 @@ bool Sql_cmd_xa_commit::process_attached_xa_commit(THD *thd) const {
 bool Sql_cmd_xa_commit::process_detached_xa_commit(THD *thd) {
   DBUG_TRACE;
 
-  thd->cpolicy_ctx.activate_xa_commit(thd->variables.innodb_commit_gcn);
   raii::Sentry<> dispose_guard{[this]() -> void { this->dispose(); }};
   if (this->find_and_initialize_xa_context(thd)) return true;
   if (this->acquire_locks(thd)) return true;
@@ -224,6 +220,42 @@ bool Sql_cmd_xa_commit::process_detached_xa_commit(THD *thd) {
   this->cleanup_context(thd);
 
   return this->m_result;
+}
+
+Sql_cmd_ac_commit::Sql_cmd_ac_commit(xid_t *xid_arg,
+                                     enum xa_option_words xa_option,
+                                     gcn_t commit_gcn_arg,
+                                     xa_addr_t *master_addr_arg)
+    : Sql_cmd_xa_commit(xid_arg, xa_option),
+      m_commit_gcn(commit_gcn_arg),
+      m_master_addr(master_addr_arg) {}
+
+bool Sql_cmd_ac_commit::execute(THD *thd) {
+  // if (check_limit_xa(thd, m_xa_opt == XA_ONE_PHASE)) return true;
+
+  // xa_finishing_count++;
+
+  thd->cpolicy_ctx.activate_ac_commit(m_commit_gcn, *m_master_addr);
+
+  bool st = trans_xa_commit(thd);
+
+  // xa_finishing_count--;
+  // assert(xa_finishing_count >= 0);
+
+  if (!st) {
+    thd->mdl_context.release_transactional_locks();
+    /*
+        We've just done a commit, reset transaction
+        isolation level and access mode to the session default.
+    */
+    trans_reset_one_shot_chistics(thd);
+
+    if (!m_delay_ok) {
+      my_ok(thd);
+    }
+  }
+  thd->cpolicy_ctx.reset();
+  return st;
 }
 
 namespace {

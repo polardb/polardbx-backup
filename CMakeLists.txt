@@ -806,6 +806,8 @@ IF(WITHOUT_SERVER)
 ENDIF()
 
 # Add macros
+INCLUDE(procps)
+INCLUDE(libgcrypt)
 INCLUDE(add_custom_target)
 INCLUDE(pkg-config)
 INCLUDE(character_sets)

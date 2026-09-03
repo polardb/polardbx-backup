@@ -50,11 +50,19 @@ struct txn_rw_t {
   // Txn slot address and transaction state.
   undo_ptr_t undo_ptr;
 
- public:
-  txn_rw_t() : trx(nullptr), block(nullptr), undo_ptr(UNDO_PTR_NULL) {}
+  /** If current thr is target trx. */
+  bool my_thr;
 
-  txn_rw_t(trx_t *trx_arg, buf_block_t *block_arg, undo_ptr_t undo_ptr_arg)
-      : trx(trx_arg), block(block_arg), undo_ptr(undo_ptr_arg) {}
+ public:
+  txn_rw_t()
+      : trx(nullptr), block(nullptr), undo_ptr(UNDO_PTR_NULL), my_thr(false) {}
+
+  txn_rw_t(trx_t *trx_arg, buf_block_t *block_arg, undo_ptr_t undo_ptr_arg,
+           bool my_thr_arg)
+      : trx(trx_arg),
+        block(block_arg),
+        undo_ptr(undo_ptr_arg),
+        my_thr(my_thr_arg) {}
 
   void reset() {
     ut_a(block == nullptr);
@@ -62,6 +70,7 @@ struct txn_rw_t {
     trx = nullptr;
     block = nullptr;
     undo_ptr = UNDO_PTR_NULL;
+    my_thr = false;
   }
 
   bool alloced() const { return undo_ptr != UNDO_PTR_NULL; }
@@ -78,10 +87,15 @@ struct txn_rw_t {
       buf_block_unfix(block);
       block = nullptr;
     }
+
+    my_thr = false;
   }
 
+  bool is_my_thr() const { return my_thr; }
+
+  /** maybe myself or target trx slot. */
   bool was_slot_fixed() const {
-    return block != nullptr && block->page.buf_fix_count.load() > 0;
+    return my_thr || (block != nullptr && block->page.buf_fix_count.load() > 0);
   }
 };
 
@@ -135,6 +149,16 @@ txn_rw_t txn_rw_is_active(const txn_rw_t &txn_rw, bool do_ref_count);
  * @retval	txn rw object.
  * */
 txn_rw_t txn_rw_is_active(const txn_id_t &txn_id, bool do_ref_count);
+
+/** Get active transaction according to transaction id.
+ *
+ * @param[in]		txn identity
+ * @param[in]		increment ref count
+ *
+ * @retval	txn rw object.
+ * */
+txn_rw_t txn_rw_is_active(const trx_id_t rec_tid, bool do_ref_count,
+                          const trx_t *optional_trx);
 
 /**
  * Judge transaction have committed through txn slot.

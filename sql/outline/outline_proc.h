@@ -147,7 +147,7 @@ class Outline_optimizer_proc_add : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for add_optimizer_outline() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_optimizer_proc_add() {}
@@ -241,7 +241,7 @@ class Outline_index_proc_add : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for add_index_outline() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_index_proc_add() {}
@@ -308,7 +308,7 @@ class Outline_proc_del : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for del_outline() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_proc_del() {}
@@ -358,7 +358,7 @@ class Outline_proc_flush : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for flush_outline proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_proc_flush() {}
@@ -438,7 +438,7 @@ class Outline_proc_show : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for show_outline proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_proc_show() {}
@@ -554,7 +554,7 @@ class Outline_proc_preview : public Outline_proc_base {
   /**
     Evoke the sql_cmd object for preview_outline() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Outline_proc_preview() {}

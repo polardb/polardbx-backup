@@ -35,6 +35,8 @@ MACRO(MYSQL_ADD_PLUGIN plugin_arg)
     TEST_ONLY
     VISIBILITY_HIDDEN # Add -fvisibility=hidden on UNIX
                       # TODO(tdidriks) make this default if MODULE_ONLY
+    BEFORE_MANATORY   # Engine uses this with MANDATORY to load earlier;
+                      # accepted in xtrabackup as a no-op for compatibility.
     )
   SET(PLUGIN_ONE_VALUE_KW
     MODULE_OUTPUT_NAME
@@ -302,4 +304,16 @@ MACRO(CONFIGURE_PLUGINS)
       ADD_SUBDIRECTORY(${dir})
     ENDIF()
   ENDFOREACH()
+
+  # Optional enc_checksum plugin lives in plugin/enc_checksum as a git
+  # submodule. Build it only when its CMakeLists.txt is present; otherwise
+  # the engine bridge stays on the noop service and xtrabackup still links.
+  IF (EXISTS ${CMAKE_SOURCE_DIR}/plugin/enc_checksum/CMakeLists.txt)
+    ADD_SUBDIRECTORY(${CMAKE_SOURCE_DIR}/plugin/enc_checksum)
+    # The submodule's pinned source uses #include "enc_checksum/enc_checksum.h"
+    # which resolves to sql/enc_checksum/ in this XB tree.
+    IF (TARGET enc_checksum)
+      TARGET_INCLUDE_DIRECTORIES(enc_checksum PRIVATE ${CMAKE_SOURCE_DIR}/sql)
+    ENDIF()
+  ENDIF()
 ENDMACRO()

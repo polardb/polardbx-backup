@@ -17,13 +17,11 @@
 # xbcloud binary
 ########################################################################
 
-INCLUDE(gcrypt)
 INCLUDE(curl)
 INCLUDE(libev)
 
 SET(WITH_CURL "system" CACHE STRING "Using system curl by default")
 
-FIND_GCRYPT()
 MYSQL_CHECK_CURL()
 FIND_EV()
 
@@ -58,7 +56,7 @@ SET_TARGET_PROPERTIES(xbcloud
         )
 
 TARGET_LINK_LIBRARIES(xbcloud
-  ${GCRYPT_LIBS}
+  libgcrypt
   ${LIBEV_LIBRARIES}
   ${CURL_LIBRARIES}
   mysys
@@ -83,7 +81,7 @@ IF (WITH_UNIT_TESTS AND CMAKE_VERSION VERSION_GREATER 3.22.1)
       swift.cc)
 
     TARGET_LINK_LIBRARIES(xbcloud-t
-      ${GCRYPT_LIBS}
+      libgcrypt
       ${LIBEV_LIBRARIES}
       ${CURL_LIBRARIES}
       ${GTEST_BOTH_LIBRARIES}

@@ -48,10 +48,12 @@ struct dict_index_t;
 enum txn_layout_t {
   /** None txn fields */
   TL_NONE = -1,
-  /** [SCN, UBA, GCN]*/
+  /** [ TRX_ID, ROLL_PTR, SCN, UBA, GCN]*/
   TL_CLOVER = 0,
-  /** [SCN, UBA] */
-  TL_BAMBOO = 1
+  /** [TRX_ID, ROLL_PTR, SCN, UBA] */
+  TL_BAMBOO = 1,
+  /** [TRX_ID] */
+  TL_LOTUS = 2,
 };
 
 typedef enum txn_layout_t txn_layout_t;
@@ -113,7 +115,7 @@ struct txn_rec_t {
         gcn(gcn_arg) {}
 
   /** Construct txn attributes from rec offsets. */
-  txn_rec_t(const rec_t *rec, const dict_index_t *index, const ulint *offsets,
+  txn_rec_t(const Slice *slc, const dict_index_t *index,
             const txn_layout_t &layout);
 
   void copy_from_txn_desc(const trx_t *trx);

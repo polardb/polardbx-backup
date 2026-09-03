@@ -47,6 +47,10 @@ class Table_ref;
 struct TABLE;
 struct LEX;
 
+namespace lizard {
+class Shadow_view;
+}
+
 namespace komodo {
 
 /** Statement snapshot type at mysql server layer*/
@@ -266,6 +270,16 @@ class Snapshot_vision {
     Do something after myself is activated.
   */
   virtual void after_activate(THD *thd) = 0;
+
+  /**
+    Some snapshot vision might delay activate.
+  */
+  virtual void delay_activate(trx_t *) {}
+
+  /**
+    Inherit vision info from shadow vision.
+  */
+  virtual void inherit(lizard::Shadow_view *) {}
 
   /** Store number into vision. */
   virtual void store_int(uint64_t value) = 0;
@@ -501,7 +515,10 @@ class Snapshot_gcn_vision : public Snapshot_vision {
 class Snapshot_automatic_gcn_vision : public Snapshot_gcn_vision {
  public:
   explicit Snapshot_automatic_gcn_vision()
-      : Snapshot_gcn_vision(), m_current_scn(SCN_NULL) {}
+      : Snapshot_gcn_vision(), m_scn(SCN_NULL) {}
+
+  explicit Snapshot_automatic_gcn_vision(gcn_t gcn, scn_t scn)
+      : Snapshot_gcn_vision(gcn, 0), m_scn(scn) {}
 
   virtual ~Snapshot_automatic_gcn_vision() override {}
 
@@ -509,7 +526,7 @@ class Snapshot_automatic_gcn_vision : public Snapshot_gcn_vision {
       const Snapshot_automatic_gcn_vision &v) {
     if (this != &v) {
       Snapshot_gcn_vision::operator=(v);
-      m_current_scn = v.m_current_scn;
+      m_scn = v.m_scn;
     }
     return *this;
   }
@@ -519,7 +536,7 @@ class Snapshot_automatic_gcn_vision : public Snapshot_gcn_vision {
   virtual Snapshot_type type() const override { return AS_OF_AUTOMATIC_GCN; }
 
   virtual void reset() override {
-    m_current_scn = SCN_NULL;
+    m_scn = SCN_NULL;
     Snapshot_gcn_vision::reset();
   }
 
@@ -542,6 +559,10 @@ class Snapshot_automatic_gcn_vision : public Snapshot_gcn_vision {
 
   virtual void init(const MyVisionGCN *) override;
 
+  virtual void delay_activate(trx_t *) override;
+
+  virtual void inherit(lizard::Shadow_view *) override;
+
  private:
   /**
     Some XA branchs should share a commit number.
@@ -549,7 +570,9 @@ class Snapshot_automatic_gcn_vision : public Snapshot_gcn_vision {
   bool modification_visible_by_share_cn(void *) const;
 
  private:
-  scn_t m_current_scn;
+  scn_t m_scn;
+
+  friend class lizard::Shadow_view;
 };
 
 /** Global query by assigned gcn from TSO. */

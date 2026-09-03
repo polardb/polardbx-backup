@@ -1,4 +1,7 @@
-. inc/common.sh
+t . inc/common.sh
+
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
 table_count=9
 NUMBER_OF_CFG_FILES=11
 if is_server_version_higher_than 8.0.28

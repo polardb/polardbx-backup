@@ -189,12 +189,22 @@ class trunc_status_t {
 class purge_status_t {
  public:
   purge_status_t()
-      : history_length(0), current_cn(), purged_cn(), erased_cn() {}
+      : history_length(0),
+        current_cn(),
+        purged_cn(),
+        erased_cn(),
+        txn_history_length(0),
+        retention_gcn(0) {}
 
   uint64_t history_length;
   cn_order_t current_cn;
   cn_order_t purged_cn;
   cn_order_t erased_cn;
+  cn_order_t cycled_cn;
+
+  uint64_t txn_history_length;
+
+  gcn_t retention_gcn;
 };
 
 }  // namespace komodo

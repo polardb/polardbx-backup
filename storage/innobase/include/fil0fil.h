@@ -1305,8 +1305,13 @@ constexpr page_type_t FIL_PAGE_TYPE_ZLOB_FRAG_ENTRY = 29;
 /** See lizard0fil0fil.h */
 constexpr page_type_t FIL_PAGE_INDEX_PANDA = 40;
 
+/** Secondary index page with tid on the rec. */
+constexpr page_type_t FIL_PAGE_INDEX_HIPPO = 41;
+
+constexpr page_type_t FIL_PAGE_INDEX_SPC = 42;
+
 /** Note the highest valid non-index page_type_t. */
-constexpr page_type_t FIL_PAGE_TYPE_LAST = FIL_PAGE_INDEX_PANDA;
+constexpr page_type_t FIL_PAGE_TYPE_LAST = FIL_PAGE_INDEX_SPC;
 
 /** Check whether the page type is sys */
 #define fil_page_type_is_sys(page_type) \

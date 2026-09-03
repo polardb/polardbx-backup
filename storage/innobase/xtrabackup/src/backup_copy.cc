@@ -1492,6 +1492,7 @@ bool backup_start(Backup_context &context) {
   if (opt_page_tracking) {
     auto page_tracking_start_lsn =
         pagetracking::get_pagetracking_start_lsn(mysql_connection);
+    uint wait_seconds = 0;
     debug_sync_point("xtrabackup_after_wait_page_tracking");
     while (true) {
       DBUG_EXECUTE_IF("page_tracking_checkpoint_behind",
@@ -1507,9 +1508,29 @@ bool backup_start(Backup_context &context) {
         xb::info() << "pagetracking: Sleeping for 1 second, waiting for "
                    << "checkpoint lsn " << log_status.lsn_checkpoint
                    << " to reach to page tracking start lsn "
-                   << page_tracking_start_lsn;
+                   << page_tracking_start_lsn
+                   << ", total sleep " << wait_seconds
+                   << " seconds";
         std::this_thread::sleep_for(std::chrono::seconds(1));
         log_status_get(mysql_connection);
+        wait_seconds++;
+
+        if (wait_seconds % 10 == 0) {
+          xb::info() << "pagetracking: Already waiting " << wait_seconds
+                     << " seconds, try request checkpoint ";
+
+          xb::info() << "Executing SELECT innodb_redo_log_sharp_checkpoint()";
+          xb_mysql_query(mysql_connection, "SELECT innodb_redo_log_sharp_checkpoint()",
+                        false);
+        } else if (opt_page_tracking_wait_lsn_timeout > 0 && 
+                   wait_seconds > opt_page_tracking_wait_lsn_timeout) {
+          xb::info() << "pagetracking: Already waiting for checkpoint lsn "
+                     << log_status.lsn_checkpoint
+                     << " to reach to page tracking start lsn "
+                     << page_tracking_start_lsn
+                     << " timeout " << wait_seconds << " seconds";
+          break;
+        }
       }
     }
   }
@@ -2168,6 +2189,8 @@ bool copy_back(int argc, char **argv) {
       {"innodb_checksum_algorithm", 0, "", &srv_checksum_algorithm,
        &srv_checksum_algorithm, &innodb_checksum_algorithm_typelib, GET_ENUM,
        REQUIRED_ARG, SRV_CHECKSUM_ALGORITHM_INNODB, 0, 0, 0, 0, 0},
+      {"innodb_verify_enc_checksum", 0, "", &srv_verify_enc_checksum,
+       &srv_verify_enc_checksum, 0, GET_BOOL, NO_ARG, false, 0, 0, 0, 0, 0},
       {0, 0, 0, 0, 0, 0, GET_NO_ARG, NO_ARG, 0, 0, 0, 0, 0, 0}};
 
   if (!xtrabackup::utils::load_backup_my_cnf(backup_options,

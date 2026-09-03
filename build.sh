@@ -11,12 +11,13 @@ get_key_value()
 usage()
 {
 cat <<EOF
-Usage: $0 [-t debug|release] [-d <dest_dir>] [-s <server_suffix>]
+Usage: $0 [-t debug|release] [-d <dest_dir>] [-s <server_suffix>] [-g asan|tsan|ubsan|valg]
        Or
        $0 [-h | --help]
   -t                      Select the build type.
   -d                      Set the destination directory.
   -s                      Set the server suffix.
+  -g                      Enable the sanitizer of compiler, asan for AddressSanitizer, tsan for ThreadSanitizer, ubsan for UndefinedBehaviorSanitizer, valg for valgrind
   -h, --help              Show this help message.
 
 Note: this script is intended for internal use by MySQL developers.
@@ -38,6 +39,11 @@ parse_options()
     -d)
       shift
       dest_dir=`get_key_value "$1"`;;
+    -g=*)
+      san_type=`get_key_value "$1"`;;
+    -g)
+      shift
+      san_type=`get_key_value "$1"`;;
     -s=*)
       server_suffix=`get_key_value "$1"`;;
     -s)
@@ -60,6 +66,13 @@ dump_options()
   echo "build_type=$build_type"
   echo "dest_dir=$dest_dir"
   echo "server_suffix=$server_suffix"
+  echo "Sanitizer=$san_type"
+  echo "cmake_version=$cmake_version"
+  echo "gcc_version=$gcc_version"
+  echo "gcc_path=$CC"
+  echo "cxx_path=$CXX"
+  echo "CFLAGS=$CFLAGS"
+  echo "CXXFLAGS=$CXXFLAGS"
 }
 
 if test ! -f sql/mysqld.cc
@@ -71,9 +84,13 @@ fi
 build_type="debug"
 dest_dir=$HOME/tmp_run2
 server_suffix="rds-dev"
+san_type=""
+asan=0
+tsan=0
+ubsan=0
+valg=0
 
 parse_options "$@"
-dump_options
 
 if [ x"$build_type" = x"debug" ]; then
   build_type="Debug"
@@ -102,8 +119,44 @@ elif [ x"$build_type" = x"Debug" ]; then
   CXXFLAGS="$COMMON_FLAGS"
 fi
 
+if [ x"$san_type" = x"" ]; then
+  asan=0
+  tsan=0
+  ubsan=0
+  valg=0
+elif [ x"$san_type" = x"asan" ]; then
+    asan=1
+    ## gcov is conflicting with gcc sanitizer (at least for devtoolset-7),
+    ## disable gcov if sanitizer is requested
+    gcov=0
+elif [ x"$san_type" = x"tsan" ]; then
+    tsan=1
+    ## gcov is conflicting with gcc sanitizer (at least for devtoolset-7),
+    ## disable gcov if sanitizer is requested
+    gcov=0
+elif [ x"$san_type" = x"ubsan" ]; then
+    ubsan=1
+    ## gcov is conflicting with gcc sanitizer (at least for devtoolset-7),
+    ## disable gcov if sanitizer is requested
+    gcov=0
+elif [ x"$san_type" = x"valg" ]; then
+    valg=1
+    ## gcov is conflicting with gcc sanitizer (at least for devtoolset-7),
+    ## disable gcov if sanitizer is requested
+    gcov=0
+else
+  echo "Invalid sanitizer type, it must be \"asan\" or \"tsan\" or \"ubsan\" or \"valg\"."
+  exit 1
+fi
+
 CC=gcc
 CXX=g++
+
+# Update chosen version
+gcc_version=`$CC --version | awk 'NR==1 {print $3}'`
+cmake_version=`cmake --version | awk 'NR==1 {print $3}'`
+
+dump_options
 
 export CC CFLAGS CXX CXXFLAGS
 
@@ -116,6 +169,10 @@ cmake .                                    \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=1      \
     -DBUILD_CONFIG=xtrabackup_release      \
     -DWITH_DEBUG=$debug                    \
+    -DWITH_ASAN=$asan                      \
+    -DWITH_TSAN=$tsan                      \
+    -DWITH_UBSAN=$ubsan                    \
+    -DWITH_VALGRIND=$valg                  \
     -DFORCE_INSOURCE_BUILD=1               \
     -DWITH_SSL=system                      \
     -DWITH_COMPONENT_KEYRING_KMIP=0        \

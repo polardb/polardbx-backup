@@ -916,6 +916,7 @@ TABLE *create_tmp_table(THD *thd, Temp_table_param *param,
   MEM_ROOT own_root(key_memory_TABLE, 4096);
 
   param->keyinfo = static_cast<KEY *>(own_root.Alloc(sizeof(*param->keyinfo)));
+  param->keyinfo->se_attrs = komodo::dd_se_attrs_t();
 
   const uint field_count = param->func_count + param->sum_func_count;
   try {
@@ -2911,7 +2912,8 @@ bool reposition_innodb_cursor(TABLE *table, ha_rows row_num) {
     the same row as before the engine conversion, so that rnd_next() will
     read the (row_num+1)th row.
   */
-  return table->file->ha_rnd_pos(table->record[0], rowid_bytes);
+  return table->file->ha_rnd_pos(table->record[0], rowid_bytes,
+                                 komodo::GM_NONE);
 }
 
 // Computes Func_ptr::m_func_bits.

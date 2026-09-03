@@ -35,6 +35,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "sql/sql_parse.h"
 #include "sql/mysqld.h"
 
+#include "sql/ut/komodo0lazy0exec.h"
 #include "sql/transaction/komodo0hb0freezer.h"
 
 namespace komodo {
@@ -47,26 +48,9 @@ uint64_t opt_no_heartbeat_freeze_timeout;
 
 static Heartbeat_freezer hb_freezer;
 
-void Lazy_printer::reset() { m_first = true; }
-
 /*************************************************
  *                Heartbeat Freezer              *
  *************************************************/
-bool Lazy_printer::print(const char *msg) {
-  if (unlikely(m_first)) {
-    LogErr(INFORMATION_LEVEL, ER_LIZARD, msg);
-    m_timer.update();
-    m_first = false;
-    return true;
-  } else if (m_timer.since_last_update() > m_internal_secs) {
-    LogErr(INFORMATION_LEVEL, ER_LIZARD, msg);
-    m_timer.update();
-    return true;
-  }
-
-  return false;
-}
-
 void Heartbeat_freezer::heartbeat() {
   std::lock_guard<std::mutex> guard(m_mutex);
   m_timer.update();
@@ -74,10 +58,8 @@ void Heartbeat_freezer::heartbeat() {
 }
 
 bool Heartbeat_freezer::determine_freeze() {
-  uint64_t diff_time;
   bool block;
-  constexpr uint64_t PRINTER_INTERVAL_SECONDS = 180;
-  static Lazy_printer printer(PRINTER_INTERVAL_SECONDS);
+  static Lazy_executor printer(std::chrono::seconds{PRINTER_INTERVAL_SECONDS});
 
   std::lock_guard<std::mutex> guard(m_mutex);
 
@@ -86,16 +68,17 @@ bool Heartbeat_freezer::determine_freeze() {
     goto exit_func;
   }
 
-  diff_time = m_timer.since_last_update();
-
-  block = (diff_time > opt_no_heartbeat_freeze_timeout);
+  block = (m_timer.since_last_update() >
+           std::chrono::seconds(opt_no_heartbeat_freeze_timeout));
 
 exit_func:
   if (block) {
-    printer.print(
-        "The purge sys is blocked because no heartbeat has been received "
-        "for a long time. If you want to advance the purge sys, please call "
-        "dbms_xa.send_heartbeat().");
+    printer.try_run([]() {
+      LogErr(INFORMATION_LEVEL, ER_LIZARD,
+             "The purge sys is blocked because no heartbeat has been received "
+             "for a long time. If you want to advance the purge sys, please "
+             "call dbms_xa.send_heartbeat().");
+    });
 
     m_is_freeze = true;
   } else {
@@ -132,17 +115,19 @@ bool cn_heartbeat_timeout_freeze_updating(LEX *const lex) {
 }
 
 bool cn_heartbeat_timeout_freeze_applying_event(THD *thd) {
-  static Lazy_printer printer(60);
+  static Lazy_executor printer(
+      std::chrono::seconds{Heartbeat_freezer::PRINTER_INTERVAL_SECONDS});
 
   if (hb_freezer_is_freeze()) {
     THD_STAGE_INFO(thd, stage_wait_for_cn_heartbeat);
 
-    printer.print(
-        "Applying event is blocked because no heartbeat has been received "
-        "for a long time. If you want to advance it, please call "
-        "dbms_xa.send_heartbeat() (or set global innodb_cn_no_heartbeat_freeze "
-        "= 0).");
-
+    printer.try_run([]() {
+      LogErr(INFORMATION_LEVEL, ER_LIZARD,
+             "Applying event is blocked because no heartbeat has been received "
+             "for a long time. If you want to advance it, please call "
+             "dbms_xa.send_heartbeat() (or set global "
+             "innodb_cn_no_heartbeat_freeze = 0).");
+    });
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
     return true;

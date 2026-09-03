@@ -37,6 +37,7 @@
 #include "my_inttypes.h"
 #include "sql/iterators/row_iterator.h"
 #include "sql/mem_root_array.h"
+#include "sql/komodo0handler0types.h"
 
 class Filesort_info;
 class Item;
@@ -196,6 +197,10 @@ class SortBufferIndirectIterator final : public RowIterator {
                              Sort_result *sort_result,
                              bool ignore_not_found_rows, bool has_null_flags,
                              ha_rows *examined_rows);
+  SortBufferIndirectIterator(THD *thd, Mem_root_array<TABLE *> tables,
+                             Sort_result *sort_result,
+                             bool ignore_not_found_rows, bool has_null_flags,
+                             ha_rows *examined_rows, komodo::guess_mode_t gmode);
   ~SortBufferIndirectIterator() override;
   bool Init() override;
   int Read() override;
@@ -213,6 +218,7 @@ class SortBufferIndirectIterator final : public RowIterator {
   uchar *m_cache_pos = nullptr, *m_cache_end = nullptr;
   bool m_ignore_not_found_rows;
   bool m_has_null_flags;
+  komodo::guess_mode_t m_gmode;
 };
 
 /**
@@ -268,6 +274,12 @@ class SortFileIndirectIterator final : public RowIterator {
   SortFileIndirectIterator(THD *thd, Mem_root_array<TABLE *> tables,
                            IO_CACHE *tempfile, bool ignore_not_found_rows,
                            bool has_null_flags, ha_rows *examined_rows);
+
+  SortFileIndirectIterator(THD *thd, Mem_root_array<TABLE *> tables,
+                           IO_CACHE *tempfile, bool ignore_not_found_rows,
+                           bool has_null_flags, ha_rows *examined_rows,
+                           komodo::guess_mode_t gmode);
+                           
   ~SortFileIndirectIterator() override;
 
   bool Init() override;
@@ -287,6 +299,7 @@ class SortFileIndirectIterator final : public RowIterator {
   bool m_has_null_flags;
 
   uint m_sum_ref_length;
+  komodo::guess_mode_t m_gmode;
 };
 
 // Used when the plan is const, ie. is known to contain a single row

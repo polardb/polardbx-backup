@@ -42,6 +42,18 @@ this program; if not, write to the Free Software Foundation, Inc.,
 /** Transaction slot structure. */
 struct txn_slot_t {
  public:
+  /** txn magic number */
+  static constexpr ulint MAGIC_N = 91118498;
+
+  /* States of an txn undo log header */
+  static constexpr ulint ACTIVE = 1;
+  static constexpr ulint COMMITED = 2;
+  static constexpr ulint PURGED = 3;
+
+  /* 2PC Purge done state */
+  static constexpr ulint ERASED = 4;
+
+ public:
   explicit txn_slot_t()
       : image(),
         slot_ptr(0),
@@ -85,8 +97,8 @@ struct txn_slot_t {
   ulint magic_n;
   /* Previous scn/utc of the trx who used the same TXN */
   commit_mark_t prev_image;
-  /** txn undo header state: TXN_UNDO_LOG_ACTIVE, TXN_UNDO_LOG_COMMITED,
-  or TXN_UNDO_LOG_PURGED */
+  /** txn undo header state: txn_slot_t::ACTIVE, txn_slot_t::COMMITED,
+  or txn_slot_t::PURGED */
   ulint state;
   /** A flag determining how to explain the txn extension */
   uint8_t xes_storage;
@@ -116,8 +128,8 @@ struct txn_lookup_t {
   /**
     Unlike normal UNDOs (insert undo / update undo), there are 5 kinds of states
     of TXN. Among them, Status::ACTIVE, Status::COMMITTED and Status::PURGED
-    are specified by TXN_UNDO_LOG_STATE flag (respectively, TXN_UNDO_LOG_ACTIVE,
-    TXN_UNDO_LOG_COMMITED and TXN_UNDO_LOG_PURGED) in TXN header. And also, that's
+    are specified by TXN_SLOT_STATE flag (respectively, txn_slot_t::ACTIVE,
+    txn_slot_t::COMMITED and txn_slot_t::PURGED) in TXN header. And also, that's
     mean these TXN headers are existing.
 
     By contrast, Status::REUSE / Status::UNDO_INVALID mean that the TXN

@@ -1,0 +1,28 @@
+--source suite/innodb_gcn/include/init_conn_base_seq.inc
+
+show global status like "single_shard_read_gcn_too_old";
+
+create table t1 (c1 int primary key, c2 int);
+insert into t1 values (1, 10);
+
+create table t2 (c1 int primary key, c2 int);
+insert into t2 values (1, 10);
+
+begin;
+set innodb_current_snapshot_seq = 1;
+select * from t1 inner join t2 where t1.c1 = t2.c1;
+select * from t1 inner join t1 as t1_alias where t1.c1 = t1_alias.c1;
+select * from t1 union all select * from t2;
+rollback;
+
+begin;
+set innodb_current_snapshot_seq = 1;
+--let $snapshot_gcn= `select @base_seq + 10`
+--echo select * from t1 union all select * from t2 as of gcn #snapshot_gcn
+--disable_query_log
+--eval select * from t1 union all select * from t2 as of gcn $snapshot_gcn
+--enable_query_log
+rollback;
+
+drop table t1, t2;
+

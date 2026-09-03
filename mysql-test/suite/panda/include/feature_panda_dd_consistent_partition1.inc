@@ -8,6 +8,7 @@
 
 set global innodb_lizard_stat_enabled=on;
 set opt_index_format_panda_enabled=true;
+set opt_index_format_hippo_enabled=false;
 CREATE TABLE t1 (
   a int NOT NULL,
   b int NOT NULL,
@@ -74,6 +75,7 @@ CREATE UNIQUE INDEX b_c ON t1(b,c,a);
 CREATE DATABASE panda_tmp;
 # First, create a table with index b and b_c both panda enabled.
 set opt_index_format_panda_enabled=true;
+set opt_index_format_hippo_enabled=false;
 CREATE TABLE panda_tmp.t1 (
   a int NOT NULL,
   b int NOT NULL,
@@ -146,6 +148,7 @@ insert into t1 values (25,25,25,'25252525');
 
 --echo # Test DROP PARTITION
 SET opt_index_format_panda_enabled=false;
+SET opt_index_format_hippo_enabled=false;
 ALTER TABLE t1 DROP PARTITION p3;
 --let $INDEX_NAME=b
 --let $IS_PANDA=1
@@ -175,7 +178,7 @@ ALTER TABLE t1 REORGANIZE PARTITION p1 INTO (PARTITION p1 VALUES LESS THAN (4), 
 --source suite/panda/include/panda_dd_consistent.inc
 
 --echo # Test EXCHANGE PARTITION
-#Before exchange, p2's indexes are all panda indexes.
+#Before exchange, p2's index b is panda, b_c is not.
 insert into t1 values (9,9,9,'99999');
 --let $FULL_TABLE_NAME=t1#p#p2
 --let $TABLE_NAME=t1
@@ -185,7 +188,7 @@ insert into t1 values (9,9,9,'99999');
 --let $IS_PANDA=1
 --source suite/panda/include/panda_dd_consistent.inc
 --let $INDEX_NAME=b_c
---let $IS_PANDA=1
+--let $IS_PANDA=0
 --source suite/panda/include/panda_dd_consistent.inc
 
 SET opt_index_format_panda_enabled=false;
@@ -200,7 +203,7 @@ ALTER TABLE t1 EXCHANGE PARTITION p2 WITH TABLE exchange_table WITHOUT VALIDATIO
 --let $IS_PANDA=1
 --source suite/panda/include/panda_dd_consistent.inc
 --let $INDEX_NAME=b_c
---let $IS_PANDA=1
+--let $IS_PANDA=0
 --source suite/panda/include/panda_dd_consistent.inc
 
 --let $FULL_TABLE_NAME=t1#p#p2
@@ -330,6 +333,7 @@ CREATE UNIQUE INDEX b_c ON t1(b,c,a);
 CREATE DATABASE panda_tmp;
 # First, create a table with index b and b_c both panda enabled.
 SET opt_index_format_panda_enabled=true;
+set opt_index_format_hippo_enabled=false;
 CREATE TABLE panda_tmp.t1 (
   a int NOT NULL,
   b int NOT NULL,
@@ -445,6 +449,7 @@ ALTER TABLE t1 DROP COLUMN c;
 --source suite/panda/include/panda_dd_consistent.inc
 
 SET opt_index_format_panda_enabled=false;
+SET opt_index_format_hippo_enabled=false;
 ALTER TABLE t1 ADD COLUMN c int NOT NULL DEFAULT 1;
 UPDATE t1 SET c=b;
 --let $INDEX_NAME=b_c
@@ -463,6 +468,7 @@ UPDATE t1 SET c=b;
 
 
 SET opt_index_format_panda_enabled=false;
+SET opt_index_format_hippo_enabled=false;
 ALTER TABLE t1 DROP INDEX b_c, ADD UNIQUE INDEX b_c (b,c,a);
 --let $INDEX_NAME=b_c
 --let $IS_PANDA=0

@@ -68,12 +68,12 @@ doc_id_t Fetch_sequence::fetch(const dtuple_t *dtuple) noexcept {
   return doc_id;
 }
 
-void Dup::report(const mrec_t *mrec, const ulint *offsets) noexcept {
+void Dup::report(const Slice *slc) noexcept {
   ++m_n_dup;
 
   if (m_n_dup == 1) {
     auto heap = mem_heap_create(1024, UT_LOCATION_HERE);
-    auto dtuple = row_rec_to_index_entry_low(mrec, m_index, offsets, heap);
+    auto dtuple = row_rec_to_index_entry_low(slc, m_index, heap);
 
     /* Report the first duplicate record, but count all duplicate records. */
     innobase_fields_to_mysql(m_table, m_index, dtuple->fields);
@@ -503,13 +503,13 @@ void drop_indexes(trx_t *trx, dict_table_t *table, bool locked) noexcept {
 
 dberr_t Row::build(ddl::Context &ctx, dict_index_t *index, mem_heap_t *heap,
                    size_t type) noexcept {
-  ut_ad(rec_offs_any_null_extern(index, m_rec, m_offsets) == nullptr);
+  ut_ad(rec_offs_any_null_extern(index, m_slc) == nullptr);
 
   /* Build a row based on the clustered index. */
 
-  m_ptr = row_build_w_add_vcol(type, index, m_rec, m_offsets, ctx.m_new_table,
-                               m_add_cols, ctx.m_add_v, ctx.m_col_map, &m_ext,
-                               heap);
+  m_ptr = row_build_w_add_vcol(type, index, m_slc->reg(), m_slc,
+                               ctx.m_new_table, m_add_cols, ctx.m_add_v,
+                               ctx.m_col_map, &m_ext, heap);
 
   /** Deal with gpp column. */
   byte *ptr = static_cast<byte *>(mem_heap_zalloc(heap, DATA_GPP_NO_LEN));

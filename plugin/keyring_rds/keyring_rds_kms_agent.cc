@@ -57,6 +57,8 @@ namespace keyring_rds {
 /** KMS agent local command */
 char *kms_agent_cmd = NULL;
 
+bool validate_cached_key = false;
+
 /** Local command execution timeout */
 int cmd_timeout_sec = 10;
 

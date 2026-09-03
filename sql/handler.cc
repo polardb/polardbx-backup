@@ -99,6 +99,7 @@
 #include "sql/protocol.h"
 #include "sql/psi_memory_key.h"
 #include "sql/query_options.h"
+#include "sql/range_optimizer/index_merge.h"
 #include "sql/record_buffer.h"  // Record_buffer
 #include "sql/rpl_filter.h"
 #include "sql/rpl_gtid.h"
@@ -136,6 +137,8 @@
 #include "ppi/ppi_transaction.h"
 
 #include "sql/recycle_bin/recycle_table.h"
+#include "sql/komodo0sql0guess0clust.h"
+#include "sql/komodo0handler0types.h"
 
 /**
   @def MYSQL_TABLE_IO_WAIT
@@ -1795,6 +1798,7 @@ end:
   if (is_real_trans) {
     trn_ctx->cleanup();
     thd->tx_priority = 0;
+    thd->reset_trans_policy();
   }
 
   if (need_clear_owned_gtid) {
@@ -1932,7 +1936,10 @@ int ha_commit_low(THD *thd, bool all, bool run_after_commit) {
 
 err:
   /* Free resources and perform other cleanup even for 'empty' transactions. */
-  if (all) trn_ctx->cleanup();
+  if (all) {
+    trn_ctx->cleanup();
+    thd->reset_trans_policy();
+  }
   /*
     When the transaction has been committed, we clear the commit_low
     flag. This allow other parts of the system to check if commit_low
@@ -2079,6 +2086,7 @@ int ha_rollback_trans(THD *thd, bool all) {
   if (is_real_trans) {
     trn_ctx->cleanup();
     thd->tx_priority = 0;
+    thd->reset_trans_policy();
   }
 
   if (all) thd->transaction_rollback_request = false;
@@ -2181,6 +2189,8 @@ int ha_commit_attachable(THD *thd) {
   /* Free resources and perform other cleanup even for 'empty' transactions. */
   trn_ctx->cleanup();
 
+  thd->reset_trans_policy();
+
   return (error);
 }
 
@@ -2255,6 +2265,7 @@ int ha_rollback_to_savepoint(THD *thd, SAVEPOINT *sv) {
     the transaction when the savepoint was set
   */
   ha_list = trn_ctx->ha_trx_info(trx_scope);
+  bool has_trans_rollback = false;
   for (auto ha_info = ha_list.begin(); ha_info != sv->ha_list; ++ha_info) {
     int err;
     auto ht = ha_info->ht();
@@ -2267,7 +2278,14 @@ int ha_rollback_to_savepoint(THD *thd, SAVEPOINT *sv) {
     assert(!thd->status_var_aggregated);
     thd->status_var.ha_rollback_count++;
     ha_info->reset(); /* keep it conveniently zero-filled */
+    has_trans_rollback = true;
   }
+  /** If we rollbacked savepoint to the time when some engines haven't started
+   * transactions, the transaction policy would have been decided for some
+   * engines(now only innodb). We need to reset it here.
+   */
+  if (has_trans_rollback) thd->cpolicy_ctx.reset();
+
   trn_ctx->set_ha_trx_info(trx_scope, sv->ha_list);
 
 #ifdef HAVE_PSI_TRANSACTION_INTERFACE
@@ -2659,8 +2677,8 @@ handler *handler::clone(const char *name, MEM_ROOT *mem_root) {
     on this->table->mem_root and we will not be able to reclaim that memory
     when the clone handler object is destroyed.
   */
-  if (!(new_handler->ref =
-            (uchar *)mem_root->Alloc(ALIGN_SIZE(ref_length) * 2)))
+  if (!(new_handler->ref = (uchar *)mem_root->Alloc(
+            ALIGN_SIZE(ref_length + gpp_length) * 2)))
     goto err;
   /*
     TODO: Implement a more efficient way to have more than one index open for
@@ -2805,16 +2823,17 @@ int handler::ha_open(TABLE *table_arg, const char *name, int mode,
     (void)extra(HA_EXTRA_NO_READCHECK);  // Not needed in SQL
 
     /* ref is already allocated for us if we're called from handler::clone() */
-    if (!ref && !(ref = (uchar *)mem_root->Alloc(ALIGN_SIZE(ref_length) * 2))) {
+    if (!ref && !(ref = (uchar *)mem_root->Alloc(
+                      ALIGN_SIZE(ref_length + gpp_length) * 2))) {
       ha_close();
       error = HA_ERR_OUT_OF_MEM;
     } else
-      dup_ref = ref + ALIGN_SIZE(ref_length);
+      dup_ref = ref + ALIGN_SIZE(ref_length + gpp_length);
 
     // Give the table a defined starting cursor, even if it never actually seeks
     // or writes. This is important for things like weedout on const tables
     // (which is a nonsensical combination, but can happen).
-    memset(ref, 0, ref_length);
+    memset(ref, 0, ref_length + gpp_length);
     cached_table_flags = table_flags();
   }
 
@@ -2982,7 +3001,7 @@ int handler::ha_rnd_next(uchar *buf) {
     @retval != 0  Error (error code returned)
 */
 
-int handler::ha_rnd_pos(uchar *buf, uchar *pos) {
+int handler::ha_rnd_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) {
   int result;
   DBUG_TRACE;
   assert(table_share->tmp_table != NO_TMP_TABLE || m_lock_type != F_UNLCK);
@@ -2993,7 +3012,7 @@ int handler::ha_rnd_pos(uchar *buf, uchar *pos) {
   m_update_generated_read_fields = table->has_gcol();
 
   MYSQL_TABLE_IO_WAIT(PSI_TABLE_FETCH_ROW, MAX_KEY, result,
-                      { result = rnd_pos(buf, pos); })
+                      { result = gen_pos(buf, pos, gmode); })
   if (!result && m_update_generated_read_fields) {
     result = update_generated_read_fields(buf, table);
     m_update_generated_read_fields = false;
@@ -6571,7 +6590,10 @@ int DsMrr_impl::dsmrr_init(RANGE_SEQ_IF *seq_funcs, void *seq_init_param,
   }
 
   rowids_buf_end = buf->buffer_end;
-  elem_size = h->ref_length + (int)is_mrr_assoc * sizeof(void *);
+
+  uint rg_length = h->ref_length + h->gpp_length;
+  elem_size = rg_length + (int)is_mrr_assoc * sizeof(void *);
+
   rowids_buf_last =
       rowids_buf + ((rowids_buf_end - rowids_buf) / elem_size) * elem_size;
   rowids_buf_end = rowids_buf_last;
@@ -6770,8 +6792,11 @@ int DsMrr_impl::dsmrr_fill_buffer() {
          !(res = h2->handler::multi_range_read_next(&range_info))) {
     /* Put rowid, or {rowid, range_id} pair into the buffer */
     h2->position(table->record[0]);
-    memcpy(rowids_buf_cur, h2->ref, h2->ref_length);
-    rowids_buf_cur += h2->ref_length;
+
+    uint h2_rg_length = h2->ref_length + h2->gpp_length;
+
+    memcpy(rowids_buf_cur, h2->ref, h2_rg_length);
+    rowids_buf_cur += h2_rg_length;
 
     if (is_mrr_assoc) {
       memcpy(rowids_buf_cur, &range_info, sizeof(void *));
@@ -6786,12 +6811,12 @@ int DsMrr_impl::dsmrr_fill_buffer() {
   dsmrr_eof = (res == HA_ERR_END_OF_FILE);
 
   /* Sort the buffer contents by rowid */
-  uint elem_size = h->ref_length + (int)is_mrr_assoc * sizeof(void *);
-  assert((rowids_buf_cur - rowids_buf) % elem_size == 0);
+  uint rg_length = h->ref_length + h->gpp_length;
+  uint elem_size = rg_length + (int)is_mrr_assoc * sizeof(void *);
 
-  varlen_sort(
-      rowids_buf, rowids_buf_cur, elem_size,
-      [this](const uchar *a, const uchar *b) { return h->cmp_ref(a, b) < 0; });
+  assert((rowids_buf_cur - rowids_buf) % elem_size == 0);
+  varlen_sort(rowids_buf, rowids_buf_cur, elem_size, komodo::cmp_func(h));
+
   rowids_buf_last = rowids_buf_cur;
   rowids_buf_cur = rowids_buf;
   return 0;
@@ -6826,19 +6851,25 @@ int DsMrr_impl::dsmrr_next(char **range_info) {
     }
     rowid = rowids_buf_cur;
 
-    if (is_mrr_assoc)
-      memcpy(&cur_range_info, rowids_buf_cur + h->ref_length, sizeof(uchar *));
+    if (is_mrr_assoc) {
+      uchar *rowids_buf_cur_with_gpp =
+          rowids_buf_cur + h->ref_length + h->gpp_length;
+      memcpy(&cur_range_info, rowids_buf_cur_with_gpp, sizeof(uchar *));
+    }
 
-    rowids_buf_cur += h->ref_length + sizeof(void *) * is_mrr_assoc;
+    rowids_buf_cur +=
+        h->ref_length + h->gpp_length + sizeof(void *) * is_mrr_assoc;
+
     if (h2->mrr_funcs.skip_record &&
         h2->mrr_funcs.skip_record(h2->mrr_iter, (char *)cur_range_info, rowid))
       continue;
-    res = h->ha_rnd_pos(table->record[0], rowid);
+    res = h->ha_rnd_pos(table->record[0], rowid, komodo::GM_MRR);
     break;
   } while (true);
 
   if (is_mrr_assoc) {
-    memcpy(range_info, rowid + h->ref_length, sizeof(void *));
+    uchar *rowid_with_gpp = rowid + h->ref_length + h->gpp_length;
+    memcpy(range_info, rowid_with_gpp, sizeof(void *));
   }
 end:
   return res;

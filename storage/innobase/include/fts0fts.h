@@ -51,6 +51,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ut0wqueue.h"
 
 #include "dd/komodo0dd0policy0types.h"
+#include "lizard0rem0types.h"
 
 /** "NULL" value of a document id. */
 #define FTS_NULL_DOC_ID 0
@@ -628,7 +629,7 @@ doc_id_t fts_get_doc_id_from_row(dict_table_t *table, /*!< in: table */
 @param[in]      index   index of rec
 @param[in]      heap    heap memory
 @return doc id that was extracted from rec */
-doc_id_t fts_get_doc_id_from_rec(dict_table_t *table, const rec_t *rec,
+doc_id_t fts_get_doc_id_from_rec(dict_table_t *table, creg_t reg,
                                  const dict_index_t *index, mem_heap_t *heap);
 
 /** Add new fts doc id to the update vector.

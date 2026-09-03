@@ -120,8 +120,8 @@ int convert_timestamp_to_scn(THD *thd, utc_t utc, scn_t *scn) {
   @return           snapshot_vision if has,
                     nullptr if hasn't
 */
-const komodo::Snapshot_vision *row_prebuilt_get_snapshot_vision(
-    const row_prebuilt_t *prebuilt) {
+komodo::Snapshot_vision *row_prebuilt_get_snapshot_vision(
+    row_prebuilt_t *prebuilt) {
   TABLE *mysql_table;
   mysql_table = prebuilt->m_mysql_table;
   /* If it's not a flash back query, just return */
@@ -141,7 +141,7 @@ const komodo::Snapshot_vision *row_prebuilt_get_snapshot_vision(
                                 DB_AS_OF_TABLE_DEF_CHANGED, DB_SNAPSHOT_TOO_OLD
 */
 dberr_t row_prebuilt_bind_flashback_query(row_prebuilt_t *prebuilt) {
-  const komodo::Snapshot_vision *snapshot_vision = nullptr;
+  komodo::Snapshot_vision *snapshot_vision = nullptr;
   ut_ad(prebuilt);
 
   /* forbid as-of query */
@@ -159,6 +159,8 @@ dberr_t row_prebuilt_bind_flashback_query(row_prebuilt_t *prebuilt) {
     ut_ad(prebuilt->table->is_2pp);
     generic_stats.flashback_area_query_cnt.inc();
   }
+
+  snapshot_vision->delay_activate(prebuilt->trx);
 
   if (snapshot_vision->too_old()) {
     return DB_SNAPSHOT_TOO_OLD;
@@ -192,6 +194,8 @@ dberr_t row_prebuilt_unbind_flashback_query(row_prebuilt_t *prebuilt) {
 }
 
 void AsofVisonWrapper::trx_store_snapshot_vision(row_prebuilt_t *prebuilt) {
+  komodo::Snapshot_vision *snapshot_vision;
+
   if (!prebuilt || !prebuilt->m_asof_query.is_asof_query()) return;
 
   ut_ad(prebuilt->trx);
@@ -200,9 +204,11 @@ void AsofVisonWrapper::trx_store_snapshot_vision(row_prebuilt_t *prebuilt) {
 
   if (!prebuilt->trx->vision.is_active()) return;
 
-  m_vision = &prebuilt->trx->vision;
+  snapshot_vision = prebuilt->m_asof_query.snapshot_vision();
+  snapshot_vision->inherit(&prebuilt->trx->shadow_view);
 
-  m_vision->store_snapshot_vision(prebuilt->m_asof_query.snapshot_vision());
+  m_vision = &prebuilt->trx->vision;
+  m_vision->store_snapshot_vision(snapshot_vision);
 }
 
 void AsofVisonWrapper::release_snapshot_vision() {

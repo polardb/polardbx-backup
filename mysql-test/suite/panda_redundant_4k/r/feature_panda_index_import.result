@@ -1,3 +1,4 @@
+set opt_index_format_hippo_enabled=off;
 CREATE PROCEDURE populate_t1()
 BEGIN
 DECLARE i int DEFAULT 1;

@@ -114,6 +114,8 @@ bool trx_coordinator::commit_detached_by_xid(THD *thd, bool run_after_commit) {
   assert(xs->is_detached());
   raii::Sentry<> reset_detached_guard{[&]() -> void { xs->reset(); }};
 
+  komodo::commit_policy_decide_if_not(thd);
+
   auto error = plugin_foreach(thd, ::commit_one_ht, MYSQL_STORAGE_ENGINE_PLUGIN,
                               const_cast<XID *>(xs->get_xid()));
 
@@ -130,6 +132,8 @@ bool trx_coordinator::rollback_detached_by_xid(THD *thd) {
   auto xs = thd->get_transaction()->xid_state();
   assert(xs->is_detached());
   raii::Sentry<> reset_detached_guard{[&]() -> void { xs->reset(); }};
+
+  komodo::commit_policy_decide_if_not(thd);
 
   return plugin_foreach(thd, ::rollback_one_ht, MYSQL_STORAGE_ENGINE_PLUGIN,
                         const_cast<XID *>(xs->get_xid()));
@@ -190,7 +194,6 @@ bool commit_one_ht(THD *thd, plugin_ref plugin, void *arg) {
   if (ht->commit_by_xid != nullptr && ht->state == SHOW_OPTION_YES &&
       ht->recover != nullptr) {
     komodo::XA_specification xa_spec;
-    komodo::commit_policy_decide(thd);
     xa_spec.set_when_commit(thd->cpolicy_ctx.current_policy());
 
     xa_status_code ret =
@@ -216,7 +219,6 @@ bool rollback_one_ht(THD *thd, plugin_ref plugin, void *arg) {
   if (ht->rollback_by_xid != nullptr && ht->state == SHOW_OPTION_YES &&
       ht->recover != nullptr) {
     komodo::XA_specification xa_spec;
-    komodo::commit_policy_decide(thd);
     xa_spec.set_when_commit(thd->cpolicy_ctx.current_policy());
 
     xa_status_code ret =

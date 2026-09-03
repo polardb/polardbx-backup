@@ -78,6 +78,12 @@ class Vision {
   */
   scn_t snapshot_scn() const { return m_snapshot_scn; }
 
+  void set_snapshot_scn(scn_t value) { m_snapshot_scn = value; }
+
+  trx_id_t up_limit_tid() const { return m_up_limit_id; }
+
+  void set_up_limit_tid(trx_id_t value) { m_up_limit_id = value; }
+
   /**
     Write the limits to the file.
 
@@ -131,6 +137,8 @@ class Vision {
     ut_ad(m_creator_trx_id == 0);
     m_creator_trx_id = id;
   }
+
+  trx_id_t creator_trx_id() const { return m_creator_trx_id; }
 
   /** What kind of commit number that was used to check visible . */
   ccr_t visible_by() const {
@@ -232,7 +240,43 @@ class Vision {
 
   UT_LIST_NODE_T(Vision) list;
 
-  friend class CVision;
+  friend class MVCC;
+};
+
+class Shadow_view {
+ public:
+  Shadow_view() { reset(); }
+
+  bool is_active() const { return m_vision.is_active(); }
+
+  void activate(komodo::Snapshot_automatic_gcn_vision *);
+
+  void reset() {
+    m_vision.reset();
+    m_gcn = GCN_NULL;
+    m_up_limit_id = 0;
+  }
+
+  const Vision &vision() const { return m_vision; }
+
+  Vision *vision() { return &m_vision; }
+
+  scn_t snapshot_scn() const { return m_vision.snapshot_scn(); }
+
+  gcn_t gcn() const { return m_gcn; }
+
+  trx_id_t up_limit_tid() const { return m_up_limit_id; }
+
+  void set_up_limit_tid(trx_id_t value) { m_up_limit_id = value; }
+
+  void set_gcn(gcn_t value) { m_gcn = value; }
+
+ private:
+  Vision m_vision{};
+  gcn_t m_gcn{GCN_NULL};
+  trx_id_t m_up_limit_id;
+
+  friend class MVCC;
 };
 
 }  // namespace lizard

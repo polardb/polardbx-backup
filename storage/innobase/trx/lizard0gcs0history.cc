@@ -206,27 +206,6 @@ scn_transform_result_t try_scn_transform_by_utc(const ulint utc) {
 }
 
 /**
- * Make a commit snapshot.
- *
- * @retval	commit snapshot
- */
-static commit_snap_t make_commit_snapshot() {
-  commit_snap_t snap;
-  /** Step 1: Get least active tid. */
-  snap.up_limit_tid = gcs_load_min_active_tid();
-  /** Step 2: Get utc. */
-  snap.utc_sec = ut_time_system_us() / 1000000;
-
-  /** Step 3. Generate new scn. */
-  snap.scn = gcs->scn.new_scn();
-
-  /** Step 4. Get gcn. */
-  snap.gcn = gcs_load_gcn();
-
-  return snap;
-}
-
-/**
   Rolling forward the SCN every SRV_SCN_HISTORY_INTERVAL.
 */
 static dberr_t roll_forward_scn(commit_snap_t &snap) {
@@ -247,6 +226,18 @@ static dberr_t roll_forward_scn(commit_snap_t &snap) {
   } else {
     trx_start_internal(trx, UT_LOCATION_HERE);
   }
+
+  /** Special for wait_innodb_all_purged.inc. allocate update undo to
+   * iterate purge system. */
+#ifdef UNIV_DEBUG
+  if (dbug_gcs_enable_traverse_scn_list) {
+    auto undo_ptr = &trx->rsegs.m_redo;
+    mutex_enter(&trx->undo_mutex);
+    dberr_t err = trx_undo_assign_undo(trx, undo_ptr, TRX_UNDO_UPDATE);
+    mutex_exit(&trx->undo_mutex);
+    ut_ad(err == DB_SUCCESS);
+  }
+#endif
 
   /** Try to transform utc_to_keep to scn_to_keep. */
   pinfo = pars_info_create();
@@ -338,11 +329,9 @@ void srv_scn_history_thread(void) {
   while (!scn_history_start_shutdown) {
     os_event_wait_time(scn_history_event, std::chrono::seconds{1});
 
-    snap = make_commit_snapshot();
+    snap = gcs->new_snapshot();
 
-    gcs->new_snapshot(snap);
-
-    Undo_retention::instance()->refresh_stat_data();
+    Undo_manager::instance().refresh_stat_data();
 
     if (srv_scn_history_task_enabled &&
         sec_counter++ % srv_scn_history_interval == 0)

@@ -378,14 +378,14 @@ void Gcn_log_event::copy_to_xa_spec(komodo::XA_specification *xa_spec,
     komodo::Binlog_ac_prepare_policy cpolicy;
     cpolicy.init(gcn_tuple, xa_branch);
     /** Just call decide here, but actually do nothing */
-    cpolicy.decide(nullptr);
+    cpolicy.decide(nullptr, false);
 
     xa_spec->set_when_recovery(cpolicy.clone(mem_root));
   } else {
     komodo::Binlog_commit_policy cpolicy;
     cpolicy.init(gcn_tuple);
     /** Just call decide here, but actually do nothing */
-    cpolicy.decide(nullptr);
+    cpolicy.decide(nullptr, false);
 
     xa_spec->set_when_recovery(cpolicy.clone(mem_root));
   }

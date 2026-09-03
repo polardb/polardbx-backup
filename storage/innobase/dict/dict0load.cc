@@ -479,7 +479,8 @@ static const char *dict_load_index_low(
   (*index)->id = id;
   page_no_t page_no = mach_read_from_4(field);
   page_type_t page_type = lizard::dict_index_legacy_ptype(*index);
-  (*index)->root = {page_no, page_type};
+  (*index)->set_root({page_no, page_type});
+  (*index)->set_pd_capacity(0);
   ut_ad((*index)->page_no());
   (*index)->merge_threshold = merge_threshold;
 

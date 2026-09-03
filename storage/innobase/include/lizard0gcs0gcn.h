@@ -61,6 +61,10 @@ extern bool srv_gcs_print_process_debug;
 /* The structure of gcn number generation */
 class GCN {
  public:
+  /** The initial global commit number value after initialize db */
+  static constexpr gcn_t GCN_INSTALL_VALUE = 1024;
+
+ public:
   typedef struct meta_t {
     /**For convience from 0. */
     gcn_t gcn{0};

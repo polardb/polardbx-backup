@@ -1043,6 +1043,10 @@ void buf_flush_init_for_writing(const buf_block_t *block, byte *page,
                                       skip_lsn_check);
 
         return;
+      case FIL_PAGE_INDEX_PANDA:
+      case FIL_PAGE_INDEX_HIPPO:
+      case FIL_PAGE_INDEX_SPC:
+        ut_error;
     }
 
     ib::error(ER_IB_MSG_124) << "The compressed page to be written"
@@ -1106,6 +1110,8 @@ void buf_flush_init_for_writing(const buf_block_t *block, byte *page,
             case FIL_PAGE_TYPE_ZLOB_FRAG_ENTRY:
             case FIL_PAGE_TYPE_RSEG_ARRAY:
             case FIL_PAGE_INDEX_PANDA:
+            case FIL_PAGE_INDEX_HIPPO:
+            case FIL_PAGE_INDEX_SPC:
               break;
             case FIL_PAGE_TYPE_FSP_HDR:
             case FIL_PAGE_TYPE_XDES:

@@ -42,7 +42,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ut0dbg.h"
 
 #include "lizard0dd0policy.h"
-#include "dict0dd.h"
 #include "lizard0dict.h"
 
 #include "my_rapidjson_size_t.h"
@@ -67,15 +66,49 @@ static bool can_fba(const dict_table_t *table) {
          !dict_sys->is_permanent_table(table);
 }
 
+static bool can_panda(const dict_table_t *table, const dict_index_t *index,
+                      uint16_t index_type) {
+  return index_type == FIL_PAGE_INDEX && dict_index_is_unique(index) &&
+         !index->is_clustered() && !dict_index_has_virtual(index) &&
+         !table->is_temporary() && !table->is_compressed() &&
+         !dict_sys_t::is_dd_table_id(table->id) && !table->is_system_table &&
+         !dict_sys->is_permanent_table(table) && !index->is_multi_value();
+}
+
+static bool can_hippo(const dict_table_t *table, const dict_index_t *index,
+                      uint16_t index_type) {
+  return index_type == FIL_PAGE_INDEX && !dict_index_is_unique(index) &&
+         !table->is_compressed() && !table->is_temporary() &&
+         !dict_index_has_virtual(index) && !table->is_intrinsic() &&
+         !dict_sys_t::is_dd_table_id(table->id) &&
+         !dict_sys->is_permanent_table(table) && !(index->type & DICT_IBUF) &&
+         !(index->type & DICT_SDI) && !(index->type & DICT_FTS) &&
+         !dict_index_is_spatial(index) && !index->is_clustered() &&
+         !table->is_system_table && !index->is_multi_value();
+}
+
+static bool can_spc(const dict_table_t *table, const dict_index_t *index,
+                    uint16_t index_type) {
+  return index_type == FIL_PAGE_INDEX && (UNIV_PAGE_SIZE == 16384) &&
+         dict_table_is_comp(table) && !table->is_compressed() &&
+         !table->is_temporary() && !table->is_intrinsic() &&
+         !dict_sys_t::is_dd_table_id(table->id) && !table->is_system_table &&
+         !dict_sys->is_permanent_table(table) &&
+         !dict_index_has_virtual(index) && !(index->type & DICT_IBUF) &&
+         !(index->type & DICT_SDI) && !(index->type & DICT_FTS) &&
+         !dict_index_is_spatial(index) && !index->is_clustered() &&
+         !dict_index_is_unique(index);
+}
+
 /** Try to upgrade root page type according to dict structure.
  *
  * @param[in]		dict_table_t
  * @param[in]		dict_index_t
  *
  * @retval	Fil page type which was defined in innodb engine.*/
-static page_type_t upgrade_root_page_type(const dict_table_t *table,
-                                          const dict_index_t *index) {
-  page_type_t index_type;
+uint16_t Dict_index_hint::upgrade_root_page_type(
+    const dict_table_t *table, const dict_index_t *index) const {
+  uint16_t index_type;
   if (dict_index_is_spatial(index)) {
     index_type = FIL_PAGE_RTREE;
   } else if (dict_index_is_sdi(index)) {
@@ -85,15 +118,17 @@ static page_type_t upgrade_root_page_type(const dict_table_t *table,
   }
 
   /* For normal b-tree index creation. */
-  if (index_type == FIL_PAGE_INDEX && dict_index_is_unique(index) &&
-      !index->is_clustered() && !dict_index_has_virtual(index) &&
-      !table->is_temporary() && !table->is_compressed() &&
-      !dict_sys_t::is_dd_table_id(table->id) && !table->is_system_table &&
-      !dict_sys->is_permanent_table(table) && !index->is_multi_value()) {
+  if (hint_panda() && can_panda(table, index, index_type)) {
     return FIL_PAGE_INDEX_PANDA;
+  } else if (hint_spc() && can_spc(table, index, index_type)) {
+    return FIL_PAGE_INDEX_SPC;
+  } else if (hint_hippo() && can_hippo(table, index, index_type)) {
+    /** TODO: check restrictions for creating hippo */
+    return FIL_PAGE_INDEX_HIPPO;
   } else {
     return FIL_PAGE_TYPE_UNUSED;
   }
+  return FIL_PAGE_TYPE_UNUSED;
 }
 
 /**
@@ -150,6 +185,8 @@ static dd_se_attrs_t::Attr_type parse_se_attr(
 dd_se_attrs_t::dd_se_attrs_t(LEX_CSTRING se_attr) {
   m_attr_gpp = parse_se_attr(se_attr, "gpp");
   m_attr_panda = parse_se_attr(se_attr, "panda index");
+  m_attr_hippo = parse_se_attr(se_attr, "hippo index");
+  m_attr_spc = parse_se_attr(se_attr, "spc");
 }
 
 /** Constructor of dd_var_options_t */
@@ -157,6 +194,8 @@ dd_var_options_t::dd_var_options_t(const THD *thd, bool inherit)
     : m_option_fba(0),
       m_option_gpp(0),
       m_option_panda(false),
+      m_option_hippo(false),
+      m_option_spc(false),
       m_inherit(inherit) {
   /** Table option fba */
   if (thd->variables.opt_flashback_area) {
@@ -174,12 +213,22 @@ dd_var_options_t::dd_var_options_t(const THD *thd, bool inherit)
   if (thd->variables.opt_index_format_panda_enabled) {
     m_option_panda = true;
   }
+
+  /** Index option hippo */
+  if (thd->variables.opt_index_format_hippo_enabled) {
+    m_option_hippo = true;
+  }
+
+  /** Index option spc */
+  if (thd->variables.opt_index_format_spc_enabled) {
+    m_option_spc = true;
+  }
 }
 
 /** Constructor */
 /** Decide index hint come from se attributes and variable options */
 Dict_index_hint::Dict_index_hint(const dd_se_attrs_t *se_attrs,
-                             const dd_var_options_t *var_options) {
+                                 const dd_var_options_t *var_options) {
   if (se_attrs && se_attrs->attr_gpp() != dd_se_attrs_t::ATTR_NOT_FOUND) {
     m_hint_gpp = se_attrs->attr_gpp();
   } else {
@@ -191,8 +240,19 @@ Dict_index_hint::Dict_index_hint(const dd_se_attrs_t *se_attrs,
   } else {
     m_hint_panda = var_options && var_options->option_panda();
   }
-}
 
+  if (se_attrs && se_attrs->attr_spc() != dd_se_attrs_t::ATTR_NOT_FOUND) {
+    m_hint_spc = se_attrs->attr_spc();
+  } else {
+    m_hint_spc = var_options && var_options->option_spc();
+  }
+
+  if (se_attrs && se_attrs->attr_hippo() != dd_se_attrs_t::ATTR_NOT_FOUND) {
+    m_hint_hippo = se_attrs->attr_hippo();
+  } else {
+    m_hint_hippo = var_options && var_options->option_hippo();
+  }
+}
 
 /**
  * Initializes the Index_policy with options based on the ddl hint and the
@@ -213,11 +273,12 @@ Index_policy Dict_index_hint::invoke_policy(const dict_table_t *table,
     gpp = can_gpp(table, index);
   }
 
-  if (hint_panda()) {
+  if (hint_root_page_type()) {
     page_type = upgrade_root_page_type(table, index);
   }
 
-  policy.init(gpp, page_type);
+  /* Determine pd_capacity later. */
+  policy.init(gpp, page_type, 0);
   return policy;
 }
 
@@ -243,8 +304,8 @@ Table_policy Dict_table_hint::invoke_policy(const dict_table_t *table,
   } else {
     flashback_area = (hint_fba() && can_fba(table));
   }
-   table_policy.init(flashback_area);
-   return table_policy;
+  table_policy.init(flashback_area);
+  return table_policy;
 }
 
 // Restore index policy from dd
@@ -257,6 +318,7 @@ void Index_policy::restore(const dd::Properties &options,
   unsigned int gpp = 0;
   uint16_t page_type = FIL_PAGE_TYPE_UNUSED;
   ulonglong format = 0;
+  uint16_t pd_capacity = 0;
 
   if (options.exists(OPTION_IFT)) {
     options.get(OPTION_IFT, &format);
@@ -267,11 +329,19 @@ void Index_policy::restore(const dd::Properties &options,
   if (se_private_data.exists(dd_index_key_strings[DD_INDEX_PAGE_TYPE])) {
     se_private_data.get(dd_index_key_strings[DD_INDEX_PAGE_TYPE], &page_type);
   }
-  if (page_type != FIL_PAGE_INDEX_PANDA) {
+  if (se_private_data.exists(
+          dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY])) {
+    se_private_data.get(dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY],
+                        &pd_capacity);
+  }
+  if (page_type != FIL_PAGE_INDEX_PANDA && page_type != FIL_PAGE_INDEX_HIPPO &&
+      page_type != FIL_PAGE_INDEX_SPC) {
     page_type = FIL_PAGE_TYPE_UNUSED;
   }
 
-  init(gpp, page_type);
+  ut_ad((pd_capacity > 0) == (page_type == FIL_PAGE_INDEX_SPC));
+
+  init(gpp, page_type, pd_capacity);
 }
 
 // Restore table policy from dd
@@ -296,7 +366,7 @@ const komodo::Index_policy ha_ddl_invoke_index_policy(
     return index_hint->invoke_policy(table, index);
   } else {
     komodo::Index_policy index_policy;
-    index_policy.init(0, FIL_PAGE_TYPE_UNUSED);
+    index_policy.init(0, FIL_PAGE_TYPE_UNUSED, 0);
     return index_policy;
   }
 }

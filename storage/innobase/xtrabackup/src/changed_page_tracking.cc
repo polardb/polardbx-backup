@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
 #include "srv0srv.h"
 #include "xb0xb.h"
 #include "xtrabackup.h"
+#include <mysqld.h>
 
 namespace pagetracking {
 
@@ -75,7 +76,7 @@ xb_space_map *init(lsn_t checkpoint_lsn_start, MYSQL *connection)
 
   fn_format(
       full_path,
-      (std::string(srv_data_home) + FN_LIBCHAR +
+      (std::string(mysql_data_home) + FN_LIBCHAR +
        Backup_comp_constants::backup_scratch_dir + FN_LIBCHAR +
        std::to_string(backupid) + Backup_comp_constants::change_file_extension)
           .c_str(),

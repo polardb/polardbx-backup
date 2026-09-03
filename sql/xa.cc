@@ -607,6 +607,8 @@ bool applier_reset_xa_trans(THD *thd) {
   */
   trans_reset_one_shot_chistics(thd);
 
+  thd->reset_trans_policy();
+
   return thd->is_error();
 }
 

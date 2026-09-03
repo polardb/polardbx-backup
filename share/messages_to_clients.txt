@@ -10135,6 +10135,9 @@ ER_XA_GROUP_TRX_SLOT_ALLOC_ERROR
 ER_XA_GROUP_CLOSE_ERROR
   eng "Cannot start a new xa branch when enable transaction group, if there has been already one xa branch in prepared state."
 
+ER_SPC_ENCODE_FAILED
+  eng " Failed to compress the page for secondary index using prefix compression. "
+
 #
 #  End of RDS error message.
 #

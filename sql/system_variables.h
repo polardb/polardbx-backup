@@ -559,6 +559,10 @@ struct System_variables {
 #endif
 
   bool opt_index_format_panda_enabled;
+
+  bool opt_index_format_hippo_enabled;
+
+  bool opt_index_format_spc_enabled;
 };
 
 /**

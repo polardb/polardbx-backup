@@ -33,6 +33,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 /* #define TURN_MVCC_SEARCH_TO_AS_OF */
 
+#include "mysql/components/services/log_builtins.h"
 #include "sql/transaction/komodo0snapshot.h"
 
 #include "sql/parse_tree_node_base.h"
@@ -399,26 +400,32 @@ void Snapshot_scn_vision::after_activate(THD *) {
 void Snapshot_automatic_gcn_vision::init(const MyVisionGCN *owned_gcn) {
   assert(m_gcn == GCN_NULL);
   m_gcn = owned_gcn->gcn;
-  m_current_scn = owned_gcn->current_scn;
+  m_scn = owned_gcn->current_scn;
   m_up_limit_tid = 0;
 }
 
-void Snapshot_automatic_gcn_vision::after_activate(THD *thd) {
-  handlerton *ttse = innodb_hton;
-  MyVisionGCN *owned_gcn;
+void Snapshot_automatic_gcn_vision::after_activate(THD *) {
+  // handlerton *ttse = innodb_hton;
+  // MyVisionGCN *owned_gcn;
 
-  owned_gcn = &thd->owned_vision_gcn;
+  // owned_gcn = &thd->owned_vision_gcn;
 
-  if (m_gcn == GCN_NULL) {
-    m_gcn = ttse->ext.load_gcn();
-    m_current_scn = ttse->ext.load_scn();
+  // if (m_gcn == GCN_NULL) {
+  //   m_gcn = ttse->ext.load_gcn();
+  //   m_scn = ttse->ext.load_scn();
 
-    *owned_gcn = {(csr_t)CSR_AUTOMATIC, (gcn_t)m_gcn, (scn_t)m_current_scn};
-  } else {
-    // already inherit
-  }
+  //   *owned_gcn = {(csr_t)CSR_AUTOMATIC, (gcn_t)m_gcn, (scn_t)m_scn};
+  // } else {
+  //   // already inherit
+  // }
 
-  m_up_limit_tid = ttse->ext.search_up_limit_tid_for_gcn(this);
+  // m_up_limit_tid = ttse->ext.search_up_limit_tid_for_gcn(this);
+
+  /**
+    Revision:
+    Do not activate for now because a shadow vision that blocks purge_sys will
+    tell me the vision info.
+  */
 
   return;
 }
@@ -445,11 +452,35 @@ void Snapshot_assigned_gcn_vision::after_activate(THD *) {
  *  @retval	false	normal
  */
 bool Snapshot_automatic_gcn_vision::too_old() const {
-  assert(m_current_scn != SCN_NULL && m_gcn != GCN_NULL);
-  return innodb_hton->ext.snapshot_scn_too_old(m_current_scn,
-                                               m_flashback_area) ||
-         innodb_hton->ext.snapshot_automatic_gcn_too_old(m_gcn,
-                                                         m_flashback_area);
+  bool gcn_too_old = false;
+  assert(m_scn != SCN_NULL && m_gcn != GCN_NULL);
+  if (innodb_hton->ext.snapshot_scn_too_old(m_scn, m_flashback_area)) {
+    LogErr(ERROR_LEVEL, ER_SINGLE_SHARD_READ_SCN_TOO_OLD);
+    assert(0);
+  }
+
+  /**
+    Init: (scn = 1000, gcn = 100);
+    1. Session 1 - Automatic Write Transaction, get SCN = 1000
+    2. Session 2 - Automatic Read Transaction, get SCN = 1005, GCN = 100
+    3. Session 3 - Advance System GCN from 100 to 105
+    4. Session 1 - Automatic Write Transaction, get GCN = 105
+    5. Purge system - Purged the write trans, (purged_scn = 1000,
+                                               purged_gcn = 105)
+    6. Session 2 - Automatic Read Transaction read will get "snapshot too old".
+
+    Only inner transaction will get SCN firstly, and then get GCN secondly.
+    However, we don't yet know the probability of this happening, so we've
+    chosen to print logs and count the number of occurrences.
+  */
+  // if ((gcn_too_old = innodb_hton->ext.snapshot_automatic_gcn_too_old(
+  //          m_gcn, m_flashback_area))) {
+  //   if (show_single_shard_read_gcn_too_old++ < 10) {
+  //     LogErr(WARNING_LEVEL, ER_SINGLE_SHARD_READ_GCN_TOO_OLD);
+  //   }
+  // }
+
+  return gcn_too_old;
 }
 
 /** Whether is it too old.

@@ -67,7 +67,10 @@ SET(INNOBASE_ZIP_DECOMPRESS_SOURCES
   ut/crc32.cc
   ut/ut.cc
   ut/ut0new.cc
-  dict/lizard0dict0mem.cc )
+  dict/lizard0dict0mem.cc
+  rem/lizard0rem0slc.cc
+  rem/lizard0rem0slc0ctx.cc
+  )
 
 SET(INNOBASE_SOURCES
   api/api0api.cc
@@ -268,8 +271,8 @@ SET(INNOBASE_SOURCES
   row/lizard0row.cc
   srv/lizard0mon.cc
   btr/lizard0cleanout.cc
-  trx/lizard0purge.cc
-  trx/lizard0erase.cc
+  trx/lizard0trx0purge.cc
+  trx/lizard0trx0erase.cc
   ut/lizard0ut.cc
   page/lizard0page.cc
   read/lizard0gcs0read.cc
@@ -278,6 +281,7 @@ SET(INNOBASE_SOURCES
   trx/lizard0gcs0history.cc
   row/lizard0mysql.cc
   row/lizard0row0gpp.cc
+  row/lizard0row0lotus.cc
   trx/lizard0gp.cc
   trx/lizard0xa.cc
   trx/lizard0cmmt0cache.cc
@@ -302,6 +306,7 @@ SET(INNOBASE_SOURCES
   row/lizard0row0umod.cc
   trx/lizard0trx0rec.cc
   dict/lizard0dict0gpp.cc
+  dict/lizard0dict0stats.cc
   row/lizard0row0clover.cc
   row/lizard0row0bamboo.cc
   trx/lizard0trx0rec0clover.cc
@@ -319,6 +324,14 @@ SET(INNOBASE_SOURCES
   trx/lizard0gcs0utc.cc
   trx/lizard0txn0slot.cc
   trx/lizard0txn0mem.cc
+  trx/lizard0txn0slot0undo.cc
+  trx/lizard0trx0cycle.cc
+  trx/lizard0trx0history.cc
+  srv/lizard0srv0cycle.cc
+  spc/lizard0spc0encode.cc
+  spc/lizard0page0dict.cc
+  rem/lizard0rem0slc.cc
+  rem/lizard0rem0slc0ctx.cc
   )
 
 # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=98753

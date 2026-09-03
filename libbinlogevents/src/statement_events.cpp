@@ -87,7 +87,9 @@ Query_event::Query_event(
       default_table_encryption(0xff),
       opt_flashback_area(0xff),
       opt_index_format_gpp_enabled(0xff),
-      opt_index_format_panda_enabled(0xff) {}
+      opt_index_format_panda_enabled(0xff),
+      opt_index_format_hippo_enabled(0xff),
+      opt_index_format_spc_enabled(0xff) {}
 
 /**
   Utility function for the Query_event constructor.
@@ -141,7 +143,9 @@ Query_event::Query_event(const char *buf, const Format_description_event *fde,
       default_table_encryption(0xff),
       opt_flashback_area(0xff),
       opt_index_format_gpp_enabled(0xff),
-      opt_index_format_panda_enabled(0xff) {
+      opt_index_format_panda_enabled(0xff),
+      opt_index_format_hippo_enabled(0xff),
+      opt_index_format_spc_enabled(0xff) {
   BAPI_ENTER("Query_event::Query_event(const char*, ...)");
   READER_TRY_INITIALIZATION;
   READER_ASSERT_POSITION(fde->common_header_len);
@@ -343,6 +347,12 @@ Query_event::Query_event(const char *buf, const Format_description_event *fde,
         break;
       case Q_OPT_INDEX_FORMAT_PANDA_ENABLED:
         READER_TRY_SET(opt_index_format_panda_enabled, read<uint8_t>);
+        break;
+      case Q_OPT_INDEX_FORMAT_HIPPO_ENABLED:
+        READER_TRY_SET(opt_index_format_hippo_enabled, read<uint8_t>);
+        break;
+      case Q_OPT_INDEX_FORMAT_SPC_ENABLED:
+        READER_TRY_SET(opt_index_format_spc_enabled, read<uint8_t>);
         break;
       default:
         /* That's why you must write status vars in growing order of code */

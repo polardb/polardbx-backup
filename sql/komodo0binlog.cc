@@ -106,7 +106,7 @@ bool Gcn_manager::assign_gcn_to_flush_group(THD *first_seen) {
 
   */
   for (THD *head = first_seen; head; head = head->next_to_commit) {
-    commit_policy_decide(head);
+    commit_policy_decide(head, true);
   }
   return err;
 }

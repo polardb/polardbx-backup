@@ -12160,6 +12160,18 @@ ER_OUTLINE
 ER_IB_MSG_DDL_FAIL_NO_BUILDER
   eng "DDL failed as Builder is already freed. Builder: state=%u, error_state=%u. Index: id=%zu, name='%s', space_id=%u, page=%u. Table: old_name='%s', new_name='%s'."
 
+ER_SINGLE_SHARD_READ_SCN_TOO_OLD
+  eng "Single Shard Read too old because SCN vision."
+
+ER_SINGLE_SHARD_READ_GCN_TOO_OLD
+  eng "Single Shard Read too old because GCN vision."
+
+ER_REARRANGE_WRONG_DATA_SIZE
+  eng "Rearrange: Page old data size %lu, new data size %lu, expect beneficial size %lu, page old max ins size %lu, new max ins size %lu"
+
+ER_IB_MSG_ENC_CKSUM_FAIL
+  eng "enc_checksum detected checksum mismatch, page %s"
+
 ################################################################################
 # Error numbers 50000 to 51999 are reserved. Please do not use them for
 # other error messages.

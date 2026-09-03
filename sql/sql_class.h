@@ -4773,6 +4773,7 @@ class THD : public MDL_context_owner,
   komodo::Commit_policy_ctx cpolicy_ctx;
 
   void reset_trans_policy() {
+    /** Reset GCN characteristics. */
     variables.innodb_snapshot_gcn = GCN_NULL;
     variables.innodb_commit_gcn = GCN_NULL;
     variables.innodb_current_snapshot_gcn = false;
@@ -4780,13 +4781,12 @@ class THD : public MDL_context_owner,
 
     owned_vision_gcn = GCN_NULL;
 
+    /** Reset commit policy. */
     cpolicy_ctx.reset();
   }
+
   /** For attachable transaction, use single shard instead*/
-  void new_attachable_policy() {
-    reset_trans_policy();
-    cpolicy_ctx.activate_single_shard();
-  }
+  void new_attachable_policy() { reset_trans_policy(); }
 
   ulonglong get_snapshot_gcn() { return variables.innodb_snapshot_gcn; }
   /** Returning clause lex */

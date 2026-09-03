@@ -3653,9 +3653,25 @@ bool Query_log_event::write(Basic_ostream *ostream) {
     *start++ = thd->variables.opt_index_format_gpp_enabled;
   }
 
+  /* Private status vars (code 255..252) are allocated from 255 downward
+     to avoid conflict with community additions. They must be written in
+     DESCENDING order of code so that older readers (which know higher codes
+     but not lower ones) can read all variables they recognize before hitting
+     an unknown code and breaking out of the loop.
+     Deployment timeline: PANDA=255 → RECYCLE_BIN=254 → HIPPO=253 → SPC=252. */
   if (thd && need_opt_index_format_panda_enabled) {
     *start++ = Q_OPT_INDEX_FORMAT_PANDA_ENABLED;
     *start++ = thd->variables.opt_index_format_panda_enabled;
+  }
+
+  if (thd && need_opt_index_format_hippo_enabled) {
+    *start++ = Q_OPT_INDEX_FORMAT_HIPPO_ENABLED;
+    *start++ = thd->variables.opt_index_format_hippo_enabled;
+  }
+
+  if (thd && need_opt_index_format_spc_enabled) {
+    *start++ = Q_OPT_INDEX_FORMAT_SPC_ENABLED;
+    *start++ = thd->variables.opt_index_format_spc_enabled;
   }
 
   /*
@@ -4174,6 +4190,10 @@ Query_log_event::Query_log_event(THD *thd_arg, const char *query_arg,
 
   need_opt_index_format_panda_enabled = is_fba_or_ift_needed(lex);
 
+  need_opt_index_format_hippo_enabled = is_fba_or_ift_needed(lex);
+
+  need_opt_index_format_spc_enabled = is_fba_or_ift_needed(lex);
+
   assert(event_cache_type != Log_event::EVENT_INVALID_CACHE);
   assert(event_logging_type != Log_event::EVENT_INVALID_LOGGING);
   DBUG_PRINT("info", ("Query_log_event has flags2: %lu  sql_mode: %llu",
@@ -4454,6 +4474,18 @@ void Query_log_event::print_query_header(
     my_b_printf(
         file, "/*!80032 SET @@session.opt_index_format_panda_enabled=%d*/%s\n",
         opt_index_format_panda_enabled, print_event_info->delimiter);
+  }
+  if (opt_index_format_hippo_enabled !=
+      print_event_info->opt_index_format_hippo_enabled) {
+    my_b_printf(file,
+                "/*!80032 SET @@session.opt_index_format_hippo_enabled=%d*/%s\n",
+                opt_index_format_hippo_enabled, print_event_info->delimiter);
+  }
+  if (opt_index_format_spc_enabled !=
+      print_event_info->opt_index_format_spc_enabled) {
+    my_b_printf(file,
+                "/*!80032 SET @@session.opt_index_format_spc_enabled=%d*/%s\n",
+                opt_index_format_spc_enabled, print_event_info->delimiter);
   }
 }
 
@@ -4881,6 +4913,20 @@ int Query_log_event::do_apply_event(Relay_log_info const *rli,
             opt_index_format_panda_enabled;
       }
 
+      if (opt_index_format_hippo_enabled != 0xff) {
+        assert(opt_index_format_hippo_enabled == 0 ||
+               opt_index_format_hippo_enabled == 1);
+        thd->variables.opt_index_format_hippo_enabled =
+            opt_index_format_hippo_enabled;
+      }
+
+      if (opt_index_format_spc_enabled != 0xff) {
+        assert(opt_index_format_spc_enabled == 0 ||
+               opt_index_format_spc_enabled == 1);
+        thd->variables.opt_index_format_spc_enabled =
+            opt_index_format_spc_enabled;
+      }
+
       thd->table_map_for_update = (table_map)table_map_for_update;
 
       LEX_STRING user_lex = LEX_STRING();
@@ -5243,10 +5289,6 @@ end:
   thd->first_successful_insert_id_in_prev_stmt = 0;
   thd->stmt_depends_on_first_successful_insert_id_in_prev_stmt = false;
   thd->mem_root->ClearForReuse();
-
-  if (ends_group()) {
-    thd->cpolicy_ctx.reset();
-  }
 
   return thd->is_slave_error;
 }
@@ -6307,7 +6349,6 @@ int Xid_apply_log_event::do_apply_event_worker(Slave_worker *w) {
       error = w->commit_positions(this, ptr_group, w->is_transactional());
   }
 err:
-  thd->cpolicy_ctx.reset();
   return error;
 }
 
@@ -6480,7 +6521,6 @@ err:
   mysql_cond_broadcast(&rli_ptr->data_cond);
   mysql_mutex_unlock(&rli_ptr->data_lock);
 
-  thd->cpolicy_ctx.reset();
   return error;
 }
 
@@ -12348,7 +12388,8 @@ int Write_rows_log_event::write_row(const Relay_log_info *const rli,
         goto error;
       }
 
-      error = table->file->ha_rnd_pos(table->record[1], table->file->dup_ref);
+      error = table->file->ha_rnd_pos(table->record[1], table->file->dup_ref,
+                                      komodo::GM_NONE);
 
       table->file->ha_rnd_end();
       if (error) {
@@ -12793,8 +12834,6 @@ void Incident_log_event::print(FILE *,
 #if defined(MYSQL_SERVER)
 int Incident_log_event::do_apply_event(Relay_log_info const *rli) {
   DBUG_TRACE;
-
-  raii::Sentry<> cp_ctx_guard{[&]() -> void { thd->cpolicy_ctx.reset(); }};
 
   /*
     It is not necessary to do GTID related check if the error
@@ -14169,7 +14208,6 @@ int Transaction_payload_log_event::do_apply_event(Relay_log_info const *rli) {
   THD_STAGE_INFO(thd, old_stage);
 
   assert(ends_group());
-  thd->cpolicy_ctx.reset();
 
   return res;
 }
@@ -14352,6 +14390,8 @@ PRINT_EVENT_INFO::PRINT_EVENT_INFO()
       opt_flashback_area(0xff),
       opt_index_format_gpp_enabled(0xff),
       opt_index_format_panda_enabled(0xff),
+      opt_index_format_hippo_enabled(0xff),
+      opt_index_format_spc_enabled(0xff),
       base64_output_mode(BASE64_OUTPUT_UNSPEC),
       printed_fd_event(false),
       have_unflushed_events(false),

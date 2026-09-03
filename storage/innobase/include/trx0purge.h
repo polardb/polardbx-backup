@@ -48,10 +48,13 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #endif /* UNIV_HOTBACKUP */
 #include "trx0trx.h"
 
-#include "lizard0purge.h"
+#include "lizard0trx0purge.h"
 #include "lizard0gcs0read0types.h"
 #include "lizard0cmmt0types.h"
 #include "lizard0undo0types.h"
+
+/* Current number of working purge threads */
+extern ulint current_n_purge_threads;
 
 /** The global data structure coordinating a purge */
 extern trx_purge_t *purge_sys;
@@ -121,7 +124,7 @@ enum purge_state_t {
 purge_state_t trx_purge_state(void);
 
 namespace lizard {
-struct TxnUndoRsegsIterator;
+struct purge_rsegs_iterator_t;
 }  // namespace lizard
 
 /** This is the purge pointer/iterator. We need both the undo no and the
@@ -1064,7 +1067,7 @@ struct trx_purge_t {
   que_t *query;
 
   /** The purge will not remove undo logs which are >= this view (purge view) */
-  lizard::Vision vision;
+  lizard::purge_vision_t pvision;
 
   /** true if view is active */
   bool view_active;
@@ -1114,7 +1117,7 @@ struct trx_purge_t {
   ulint hdr_offset;
 
   /** Iterator to get the next rseg to process */
-  lizard::TxnUndoRsegsIterator *rseg_iter;
+  lizard::purge_rsegs_iterator_t *rseg_iter;
 
   /** Binary min-heap, ordered on TrxUndoRsegs::trx_no. It is protected
   by the pq_mutex */
@@ -1132,8 +1135,8 @@ struct trx_purge_t {
   /** Set of all THDs allocated by the purge system. */
   ut::unordered_set<THD *> thds;
 
-  /** Set of all rseg queue. */
-  std::vector<trx_rseg_t *> rsegs_queue;
+  ///** Set of all rseg queue. */
+  // std::vector<trx_rseg_t *> rsegs_queue;
 
   /** The transactions whose scn < truncating_list_scn.get_min() have been
    * truncated. */

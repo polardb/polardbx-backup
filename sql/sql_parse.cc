@@ -3192,8 +3192,8 @@ int mysql_execute_command(THD *thd, bool first_level) {
           Returning success without producing any errors in this case.
         */
         binlog_gtid_end_transaction(thd);
-        /* Lizard: DROP TRIGGER IF EXISTS might forget to reset it. */
-        thd->reset_trans_policy();
+        /** Commit policy must have been reset */
+        KOMODO_ASSERT_CPOLICY_CLEAN(thd);
         return 0;
       }
 
@@ -4398,7 +4398,6 @@ int mysql_execute_command(THD *thd, bool first_level) {
       thd->mdl_context.release_transactional_locks();
       /* Begin transaction with the same isolation level. */
       if (tx_chain) {
-        thd->reset_trans_policy();
         if (trans_begin(thd)) goto error;
       } else {
         /* Reset the isolation level and access mode if no chaining

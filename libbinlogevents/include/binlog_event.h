@@ -140,7 +140,9 @@
    1 /* type, default_table_encryption */ + 1U +                              \
    1 /* opt_flashback_area */  + 1U +                                         \
    1 /* type, opt_index_format_gpp_enabled */                                 \
-   + 1U + 1 /* type, opt_index_format_panda_enabled */)
+   + 1U + 1 /* type, opt_index_format_panda_enabled */             \
+   + 1U + 1 /* type, opt_index_format_hippo_enabled */\
+   + 1U + 1 /* type, opt_index_format_spc_enabled */)
 
 /**
    Uninitialized timestamp value (for either last committed or sequence number).

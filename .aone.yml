@@ -4,11 +4,13 @@ t-polardbx-engine-xtrabackup:
     DO_TAG: 1
     NO_BUILDNUMBER: 1
     DO_LOGIN: 1
+    BUILD_RESOURCE: 32-128Gi
+    NO_UPDATE_YML: 1
   machine:
     docker:
       el8:
-        x86_64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
-        aarch64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
+        x86_64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20251211152606
+        aarch64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20251211152606
 
 t-polardbx-engine-xtrabackup-80:
   pkgpara:
@@ -16,15 +18,16 @@ t-polardbx-engine-xtrabackup-80:
     DO_TAG: 1
     NO_BUILDNUMBER: 1
     DOCKER: 1
+    BUILD_RESOURCE: 32-128Gi
+    NO_UPDATE_YML: 1
   machine:
     docker:
       alios7:
         x86_64: 1
         aarch64: 1
-      el8:
-        x86_64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
-        aarch64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
-
+      alios8:
+        x86_64: 1
+        aarch64: 1
 
 t-polardbx-engine-xtrabackup-804:
   pkgpara:
@@ -32,11 +35,13 @@ t-polardbx-engine-xtrabackup-804:
     DO_TAG: 1
     NO_BUILDNUMBER: 1
     DOCKER: 1
+    BUILD_RESOURCE: 32-128Gi
+    NO_UPDATE_YML: 1
   machine:
     docker:
       alios7:
         x86_64: 1
         aarch64: 1
       el8:
-        x86_64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
-        aarch64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20241112100401
+        x86_64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20251211152606
+        aarch64: hub.docker.alibaba-inc.com/aone-base-global/rpmbuid-centos7:20251211152606

@@ -64,6 +64,10 @@ extern bool dbug_gcs_enable_traverse_scn_list;
 /* The structure of scn number generation */
 class SCN {
  public:
+  /** MAX reserved scn NUMBER  */
+  static constexpr scn_t SCN_INSTALL_VALUE = 1024;
+
+ public:
   typedef struct meta_t {
     scn_t scn{0};
     /** Set scn if bigger */
@@ -242,7 +246,6 @@ class SCN {
     }
   }
 
-#ifdef UNIV_DEBUG
   // load min active scn through traversing scn list with lock.
   scn_t traverse_min_active_scn() {
     scn_t min_scn = SCN_MAX;
@@ -255,7 +258,6 @@ class SCN {
     ut_a(min_scn != SCN_MAX);
     return min_scn;
   }
-#endif
 
   // Load min active scn directly which is always maintained.
   scn_t load_min_active_scn() {

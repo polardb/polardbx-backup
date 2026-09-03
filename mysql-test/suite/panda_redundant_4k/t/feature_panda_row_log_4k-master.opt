@@ -1,2 +1,3 @@
 --initialize --innodb_page_size=4k
+--opt_index_format_hippo_enabled=false
 --log-error=$MYSQLTEST_VARDIR/log/feature_panda_row_log-4k.err

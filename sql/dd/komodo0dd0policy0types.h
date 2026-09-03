@@ -80,23 +80,49 @@ constexpr const ulonglong IFT_TXN = 1L << 1;
 /** PANDA page type */
 constexpr uint16_t PANDA_PAGE_TYPE = 40;
 
+/** Secondary index page type with tid. */
+constexpr uint16_t HIPPO_PAGE_TYPE = 41;
+
+/** SPC page type */
+constexpr uint16_t SPC_PAGE_TYPE = 42;
+
 /** Secondary engine attributes which affect dictionary structure on table or
  * index*/
 class dd_se_attrs_t {
  public:
   enum Attr_type { ATTR_NOT_FOUND = -1, ATTR_FALSE = 0, ATTR_TRUE = 1 };
 
+  /* Attention: We can't solve the uninitialized problem in
+   * key_info->m_se_attr*/
+  static bool is_valid_attr(Attr_type attr) {
+    return attr == ATTR_NOT_FOUND || attr == ATTR_FALSE || attr == ATTR_TRUE;
+  }
+
   /** Constructor by dd se column */
   dd_se_attrs_t(LEX_CSTRING se_attrs);
 
   dd_se_attrs_t() = default;
 
-  Attr_type attr_gpp() const { return m_attr_gpp; }
+  Attr_type attr_gpp() const {
+    return is_valid_attr(m_attr_gpp) ? m_attr_gpp : ATTR_NOT_FOUND;
+  }
 
-  Attr_type attr_panda() const { return m_attr_panda; }
+  Attr_type attr_panda() const {
+    return is_valid_attr(m_attr_panda) ? m_attr_panda : ATTR_NOT_FOUND;
+  }
+
+  Attr_type attr_hippo() const {
+    return is_valid_attr(m_attr_hippo) ? m_attr_hippo : ATTR_NOT_FOUND;
+  }
+
+  Attr_type attr_spc() const {
+    return is_valid_attr(m_attr_spc) ? m_attr_spc : ATTR_NOT_FOUND;
+  }
 
   bool not_found() const {
-    return m_attr_gpp == ATTR_NOT_FOUND && m_attr_panda == ATTR_NOT_FOUND;
+    return m_attr_gpp == ATTR_NOT_FOUND && m_attr_panda == ATTR_NOT_FOUND &&
+           m_attr_hippo == ATTR_NOT_FOUND &&
+           m_attr_spc == ATTR_NOT_FOUND;
   }
 
   /** Print se attributes
@@ -113,6 +139,16 @@ class dd_se_attrs_t {
     if (m_attr_panda != ATTR_NOT_FOUND) {
       oss << "\"panda index\": ";
       oss << (m_attr_panda ? "\"true\"" : "\"false\"");
+      oss << ", ";
+    }
+    if (m_attr_hippo != ATTR_NOT_FOUND) {
+      oss << "\"hippo index\": ";
+      oss << (m_attr_hippo ? "\"true\"" : "\"false\"");
+      oss << ", ";
+    }
+    if (m_attr_spc != ATTR_NOT_FOUND) {
+      oss << "\"spc\": ";
+      oss << (m_attr_spc ? "\"true\"" : "\"false\"");
     }
     oss << "}";
     return oss.str();
@@ -123,6 +159,10 @@ class dd_se_attrs_t {
   Attr_type m_attr_gpp{ATTR_NOT_FOUND};
   /** panda attribute that affect index */
   Attr_type m_attr_panda{ATTR_NOT_FOUND};
+  /** hippo attribute that affect index */
+  Attr_type m_attr_hippo{ATTR_NOT_FOUND};
+  /** spc attribute that affect index */
+  Attr_type m_attr_spc{ATTR_NOT_FOUND};
 };
 
 /** Variable options which affect dictionary structure on table or index. */
@@ -135,6 +175,10 @@ class dd_var_options_t {
   bool option_gpp() const { return m_option_gpp; }
 
   bool option_panda() const { return m_option_panda; }
+
+  bool option_hippo() const { return m_option_hippo; }
+
+  bool option_spc() const { return m_option_spc; }
 
   bool should_inherit() const { return m_inherit; }
 
@@ -150,6 +194,12 @@ class dd_var_options_t {
   /** option PANDA */
   bool m_option_panda;
 
+  /** option HIPPO. */
+  bool m_option_hippo;
+
+  /** option SPC */
+  bool m_option_spc;
+
   /** Indicates whether a partitioned table should inherit table options from
    * the parent table */
   bool m_inherit;
@@ -161,7 +211,7 @@ class Index_policy;
 class Dict_index_hint {
  public:
   Dict_index_hint(const dd_se_attrs_t *se_attrs,
-                const dd_var_options_t *var_options);
+                  const dd_var_options_t *var_options);
 
   Dict_index_hint() = default;
 
@@ -174,9 +224,21 @@ class Dict_index_hint {
 
   bool hint_panda() const { return m_hint_panda; }
 
+  bool hint_hippo() const { return m_hint_hippo; }
+
+  bool hint_spc() const { return m_hint_spc; }
+
+  bool hint_root_page_type() const { return (hint_panda() || hint_hippo() || hint_spc()); }
+
+  uint16_t upgrade_root_page_type(const dict_table_t *table,
+                                  const dict_index_t *index) const;
+
+
  private:
   bool m_hint_gpp{false};
   bool m_hint_panda{false};
+  bool m_hint_hippo{false};
+  bool m_hint_spc{false};
 };
 
 class Table_policy;
@@ -225,14 +287,17 @@ class Index_policy {
 
   uint16_t page_type() const { return m_page_type; }
 
+  uint16_t pd_capacity() const { return m_pd_capacity; }
+
   void restore(const dd::Properties &options,
                const dd::Properties &se_private_data);
 
   bool inited() const { return m_inited; }
 
-  void init(unsigned int gpp, uint16_t page_type) {
+  void init(unsigned int gpp, uint16_t page_type, uint16_t pd_capacity) {
     m_gpp = gpp;
     m_page_type = page_type;
+    m_pd_capacity = pd_capacity;
     m_inited = true;
   }
 
@@ -240,9 +305,12 @@ class Index_policy {
   bool m_inited;
 
   unsigned int m_gpp : 1;
-  /* Expected or real page type. Currently, only FIL_PAGE_INDEX_PANDA and
+  /* Expected or real page type. Currently, only FIL_PAGE_INDEX_PANDA,
+   * FIL_PAGE_INDEX_HIPPO, FIL_PAGE_INDEX_SPC and 
    * FIL_PAGE_TYPE_UNUSED can be used.*/
   uint16_t m_page_type;
+  /** Page dict capacity */
+  uint16_t m_pd_capacity;
 };
 
 using Indexes_policy = std::vector<Index_policy>;

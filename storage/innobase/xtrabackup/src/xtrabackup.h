@@ -84,6 +84,7 @@ extern ulint xtrabackup_rebuild_threads;
 
 extern char *xtrabackup_incremental;
 extern bool xtrabackup_incremental_force_scan;
+extern bool xtrabackup_incremental_allow_scan;
 
 extern lsn_t metadata_from_lsn;
 extern lsn_t metadata_to_lsn;
@@ -135,6 +136,11 @@ extern char *xtrabackup_incremental_basedir;
 extern char *xtrabackup_extra_lsndir;
 extern char *xtrabackup_incremental_dir;
 extern ulint xtrabackup_log_copy_interval;
+
+/* server_id for incremental backup validation */
+extern uint32_t backup_server_id;
+extern uint32_t incremental_server_id;
+extern uint32_t xtrabackup_incremental_server_id;
 extern char *xtrabackup_stream_str;
 extern long xtrabackup_throttle;
 extern longlong xtrabackup_use_memory;
@@ -142,6 +148,7 @@ extern longlong xtrabackup_use_memory;
 extern bool opt_galera_info;
 extern bool opt_slave_info;
 extern bool opt_page_tracking;
+extern uint opt_page_tracking_wait_lsn_timeout;
 extern bool opt_no_lock;
 extern bool opt_safe_slave_backup;
 extern bool opt_rsync;
@@ -150,6 +157,7 @@ extern bool opt_force_non_empty_dirs;
 extern bool opt_noversioncheck;
 #endif
 extern bool opt_no_backup_locks;
+extern bool opt_lock_ftrunc;
 extern bool opt_decompress;
 extern bool opt_remove_original;
 extern bool opt_no_tables_compatibility_check;
@@ -191,6 +199,8 @@ extern uint opt_debug_sleep_before_unlock;
 extern uint opt_safe_slave_backup_timeout;
 extern uint opt_backup_lock_timeout;
 extern uint opt_backup_lock_retry_count;
+extern uint opt_ftrunc_lock_timeout;
+extern uint opt_ftrunc_lock_retry_count;
 
 extern const char *opt_history;
 extern bool opt_decrypt;
@@ -263,6 +273,8 @@ bool check_if_skip_database_by_path(
 
 /* pause xtrabackup and wait for resume */
 void debug_sync_point(const char *name);
+
+extern char *xtrabackup_debug_sync;
 
 /************************************************************************
 Check if parameter is set in defaults file or via command line argument

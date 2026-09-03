@@ -23,7 +23,7 @@
 
 #####################################
 Name:          t-polardbx-engine-xtrabackup-804
-Version:       8.0.32
+Version:       8.0.42
 Release:       %(echo $RELEASE)%{?dist}
 Summary:       XtraBackup online backup for MySQL / InnoDB
 
@@ -33,13 +33,21 @@ URL:           http://gitlab.alibaba-inc.com/GalaxyEngine/percona-xtrabackup
 
 
 %if "%{?dist}" == ".alios7"
-BuildRequires: cmake >= 3.8.2
-BuildRequires: make, libaio-devel, libgcrypt-devel, ncurses-devel, readline-devel
-BuildRequires: zlib-devel, libev-devel, libcurl-devel, libstdc++-static, openssl-devel
 BuildRequires: devtoolset-7-gcc, devtoolset-7-gcc-c++, devtoolset-7-binutils
-BuildRequires: bison, libudev-devel, python-sphinx, procps-ng-devel, rsync
+BuildRequires: python-sphinx
 %endif
 
+%if "%{?dist}" == ".alios8"  || "%{?dist}" == ".al8"
+BuildRequires: gcc, gcc-c++, binutils
+BuildRequires: python3-sphinx
+%endif
+
+%if "%{?dist}" == ".alios7" || "%{?dist}" == ".alios8"  || "%{?dist}" == ".al8"
+BuildRequires: cmake >= 3.8.2, automake >= 1.13, gettext >= 0.19.3
+BuildRequires: make, libaio-devel, ncurses-devel, readline-devel
+BuildRequires: zlib-devel, libev-devel, libcurl-devel, libstdc++-static, openssl-devel
+BuildRequires: bison, libudev-devel, rsync, gettext-devel, transfig, texinfo
+%endif
 
 BuildRoot:     %{_tmppath}/%{name}-%{version}-%{release}-root
 Packager:      jianwei.zhao@alibaba-inc.com
@@ -77,10 +85,18 @@ fi
 %build
 cd $OLDPWD/../
 
-%if "%{?dist}" == ".alios7"
-      CMAKE_BIN=cmake
+%if "%{?dist}" == ".alios8" || "%{?dist}" == ".al8"
+    CC=gcc
+    CXX=g++
 %else
-      CMAKE_BIN=cmake3
+    CC=/opt/rh/devtoolset-7/root/usr/bin/gcc
+    CXX=/opt/rh/devtoolset-7/root/usr/bin/g++
+%endif
+
+%if "%{?dist}" == ".alios7"
+    CMAKE_BIN=cmake
+%else
+    CMAKE_BIN=cmake3
 %endif
 
 %if "%{?_arch}" == "aarch64"
@@ -91,13 +107,9 @@ cd $OLDPWD/../
     CXXFLAGS="-O3 -g -fexceptions -static-libgcc -static-libstdc++ -fno-omit-frame-pointer -fno-strict-aliasing"
 %endif
 
-CC=/opt/rh/devtoolset-7/root/usr/bin/gcc
-CXX=/opt/rh/devtoolset-7/root/usr/bin/g++
 export CC CXX CFLAGS CXXFLAGS CMAKE_BIN
 
 cat extra/boost/boost_1_77_0.tar.bz2.*  > extra/boost/boost_1_77_0.tar.bz2
-
-sed -i 's/^MYSQL_VERSION_PATCH=32$/MYSQL_VERSION_PATCH=41/' MYSQL_VERSION
 
 $CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
       -DCMAKE_BUILD_TYPE="RelWithDebInfo" \
@@ -109,11 +121,14 @@ $CMAKE_BIN -DBUILD_CONFIG=xtrabackup_release \
       -DWITH_COMPONENT_KEYRING_KMIP=0        \
       -DFORCE_INSOURCE_BUILD=1 .
 
+MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 80 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 80))
+make -j $MIN_PARALLEL || make  -j $MIN_PARALLEL
+
 %install
 cd $OLDPWD/../
 rm -rf $RPM_BUILD_ROOT
-MIN_PARALLEL=$(($(cat /proc/cpuinfo | grep processor | wc -l) < 80 ? $(cat /proc/cpuinfo | grep processor | wc -l) : 80))
-make DESTDIR=$RPM_BUILD_ROOT -j $MIN_PARALLEL install || make DESTDIR=$RPM_BUILD_ROOT -j $MIN_PARALLEL install
+make DESTDIR=${RPM_BUILD_ROOT} install
+
 find $RPM_BUILD_ROOT -name "libprotobuf*"
 rm -rf $RPM_BUILD_ROOT/%{_libdir}/libmysqlservices.a
 rm -rf $RPM_BUILD_ROOT/usr/lib/libmysqlservices.a

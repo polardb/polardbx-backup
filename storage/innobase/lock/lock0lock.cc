@@ -30,6 +30,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
  Created 5/7/1996 Heikki Tuuri
  *******************************************************/
 
+#include "univ.i"
 #define LOCK_MODULE_IMPLEMENTATION
 
 #include <mysql/service_thd_engine_lock.h>
@@ -65,12 +66,15 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "mysql/plugin.h"
 #include "mysql/psi/psi_thread.h"
 
+#include "lizard0btr0pcur.h"
 #include "lizard0lock0lock.h"
+#include "lizard0rem0slc.h"
+#include "lizard0rem0slc0ctx.h"
 #include "lizard0row.h"
 #include "lizard0row0sel.h"
 #include "lizard0txn0rec.h"
 #include "lizard0undo.h"
-#include "lizard0btr0pcur.h"
+#include "lizard0row0lotus.h"
 
 /* Flag to enable/disable deadlock detector. */
 bool innobase_deadlock_detect = true;
@@ -210,26 +214,26 @@ static bool lock_deadlock_found = false;
 exclusive lock_sys latch */
 static FILE *lock_latest_err_file;
 
-void lock_report_trx_id_insanity(trx_id_t trx_id, const rec_t *rec,
+void lock_report_trx_id_insanity(trx_id_t trx_id, const Slice *slc,
                                  const dict_index_t *index,
-                                 const ulint *offsets, trx_id_t next_trx_id) {
+                                 trx_id_t next_trx_id) {
   ib::error(ER_IB_MSG_634) << "Transaction id " << trx_id
                            << " associated with record"
-                           << rec_offsets_print(rec, offsets) << " in index "
+                           << rec_offsets_print(slc) << " in index "
                            << index->name << " of table " << index->table->name
                            << " is greater or equal than the global counter "
                            << next_trx_id << "! The table is corrupted.";
 }
 
-bool lock_check_trx_id_sanity(trx_id_t trx_id, const rec_t *rec,
-                              const dict_index_t *index, const ulint *offsets) {
-  ut_ad(rec_offs_validate(rec, index, offsets));
+bool lock_check_trx_id_sanity(trx_id_t trx_id, const Slice *slc,
+                              const dict_index_t *index) {
+  ut_ad(slc->is_positioned(index));
 
   trx_id_t next_trx_id = lizard::gcs_load_next_tid();
   bool is_ok = trx_id < next_trx_id;
 
   if (!is_ok) {
-    lock_report_trx_id_insanity(trx_id, rec, index, offsets, next_trx_id);
+    lock_report_trx_id_insanity(trx_id, slc, index, next_trx_id);
   }
 
   return (is_ok);
@@ -239,19 +243,18 @@ bool lock_check_trx_id_sanity(trx_id_t trx_id, const rec_t *rec,
  @return true if sees, or false if an earlier version of the record
  should be retrieved */
 bool lock_clust_rec_cons_read_sees(
-    const rec_t *rec,       /*!< in: user record which should be read or
+    const Slice *slc,       /*!< in: user record which should be read or
                             passed over by a read cursor */
     dict_index_t *index,    /*!< in: clustered index */
-    const ulint *offsets,   /*!< in: rec_get_offsets(rec, index) */
     btr_pcur_t *pcur,       /*!< in: current pcursor that define position */
     lizard::Vision *vision, /*!< in: consistent read view */
     trx_t *trx)             /*!< in: optional trx */
 {
   ut_ad(!index->table->is_temporary());
   ut_ad(index->is_clustered());
-  ut_ad(page_rec_is_user_rec(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
-  ut_ad(lizard::pcur_position_validate(pcur, rec, index));
+  ut_ad(page_rec_is_user_rec(slc->rec()));
+  ut_ad(slc->is_positioned(index));
+  ut_ad(!pcur || lizard::pcur_position_validate(pcur, slc->rec(), index));
   /* All gcn query visible or not,
      pls use lizard::gp_clust_or_panda_rec_cons_read_sees */
   ut_a(!vision->is_asof_gcn());
@@ -261,7 +264,7 @@ bool lock_clust_rec_cons_read_sees(
 
   /** Lizard: the following codes is a check */
   const txn_layout_t layout = TL_CLOVER;
-  txn_rec_t txn_rec(rec, index, offsets, layout);
+  txn_rec_t txn_rec(slc, index, layout);
   Cleanout_ctx_t cctx(trx, pcur);
 
   /** Try to see optimistically. */
@@ -284,7 +287,7 @@ bool lock_clust_rec_cons_read_sees(
 
  @return true if certainly sees, or false if an earlier version of the
  clustered index record might be needed */
-bool lock_sec_rec_cons_read_sees(
+bool lock_sec_rec_cons_read_sees_slow(
     const rec_t *rec,             /*!< in: user record which
                                   should be read or passed over
                                   by a read cursor */
@@ -300,10 +303,6 @@ bool lock_sec_rec_cons_read_sees(
 
   if (recv_recovery_is_on()) {
     return (false);
-  }
-
-  if (lizard::dict_index_inject_stress_test_for_panda(index)) {
-    ut_a(lizard::row_panda_rec_neighbor_unique_check(rec, index));
   }
 
   trx_id_t max_trx_id = page_get_max_trx_id(page_align(rec));
@@ -1023,21 +1022,20 @@ static bool can_older_trx_be_still_active(trx_id_t max_old_active_id,
  NOTE that this function can return false positives but never false
  negatives. The caller must confirm all positive results by checking if the trx
  is still active. */
-static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
-                                           dict_index_t *index,
-                                           const ulint *offsets,
-                                           const trx_t *optional_trx) {
+txn_rw_t lock_sec_rec_some_has_impl_slow(const Slice *slc, dict_index_t *index,
+                                         const trx_t *optional_trx) {
   txn_rw_t txn_rw;
   trx_id_t max_trx_id;
-  const page_t *page = page_align(rec);
+  const page_t *page = page_align(slc->reg());
 
   ut_ad(!locksys::owns_exclusive_global_latch());
   ut_ad(!trx_sys_mutex_own());
   ut_ad(!index->is_clustered() && !index->is_panda());
-  ut_ad(page_rec_is_user_rec(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  ut_ad(page_rec_is_user_rec(slc->rec()));
+  ut_ad(slc->is_positioned(index));
 
   max_trx_id = page_get_max_trx_id(page);
+  ut_ad(max_trx_id > 0);
 
   /* Some transaction may have an implicit x-lock on the record only
   if the max trx id for the page >= min trx id for the trx list, or
@@ -1051,7 +1049,7 @@ static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
       !can_older_trx_be_still_active(max_trx_id, optional_trx)) {
     txn_rw.reset();
 
-  } else if (!lock_check_trx_id_sanity(max_trx_id, rec, index, offsets)) {
+  } else if (!lock_check_trx_id_sanity(max_trx_id, slc, index)) {
     /* The page is corrupt: try to avoid a crash by returning 0 */
     txn_rw.reset();
 
@@ -1060,7 +1058,7 @@ static txn_rw_t lock_sec_rec_some_has_impl(const rec_t *rec,
 
   } else {
     [[maybe_unused]] requires_clust_rec
-        : txn_rw = row_vers_impl_x_locked(rec, index, offsets);
+        : txn_rw = row_vers_impl_x_locked(slc, index);
   }
 
   return (txn_rw);
@@ -2762,16 +2760,17 @@ void lock_move_reorganize_page(
 @param[in] block Index page
 @param[in,out] rec Record on page: this is the first record moved */
 void lock_move_rec_list_end(const buf_block_t *new_block,
-                            const buf_block_t *block, const rec_t *rec) {
-  const auto comp = page_rec_is_comp(rec);
+                            const buf_block_t *block, creg_t reg) {
+  const auto comp = page_rec_is_comp(reg.rec);
 
-  ut_ad(buf_block_get_frame(block) == page_align(rec));
+  ut_ad(buf_block_get_frame(block) == page_align(reg));
+  ut_ad(reg.in_page());
   ut_ad(comp == page_is_comp(buf_block_get_frame(new_block)));
 
   {
     locksys::Shard_latches_guard guard{UT_LOCATION_HERE, *block, *new_block};
     lock_sys->rec_hash.find_on_block(block, [&](lock_t *lock) {
-      const rec_t *rec1 = rec;
+      const rec_t *rec1 = reg.rec;
       const rec_t *rec2;
       const ulint type_mode = lock->type_mode;
 
@@ -2847,13 +2846,14 @@ void lock_move_rec_list_end(const buf_block_t *new_block,
 @param[in] old_end Old previous-to-last record on new_page before the records
 were copied */
 void lock_move_rec_list_start(const buf_block_t *new_block,
-                              const buf_block_t *block, const rec_t *rec,
-                              const rec_t *old_end) {
-  const auto comp = page_rec_is_comp(rec);
+                              const buf_block_t *block, creg_t reg,
+                              creg_t old_end) {
+  const auto comp = page_rec_is_comp(reg.rec);
 
-  ut_ad(block->frame == page_align(rec));
+  ut_ad(block->frame == page_align(reg));
   ut_ad(new_block->frame == page_align(old_end));
-  ut_ad(comp == page_rec_is_comp(old_end));
+  ut_ad(comp == page_rec_is_comp(old_end.rec));
+  ut_ad(reg.in_page() && old_end.in_page());
 
   {
     locksys::Shard_latches_guard guard{UT_LOCATION_HERE, *block, *new_block};
@@ -2865,17 +2865,17 @@ void lock_move_rec_list_start(const buf_block_t *new_block,
       if (comp) {
         rec1 = page_rec_get_next_low(
             buf_block_get_frame(block) + PAGE_NEW_INFIMUM, true);
-        rec2 = page_rec_get_next_low(old_end, true);
+        rec2 = page_rec_get_next_low(old_end.rec, true);
       } else {
         rec1 = page_rec_get_next_low(
             buf_block_get_frame(block) + PAGE_OLD_INFIMUM, false);
-        rec2 = page_rec_get_next_low(old_end, false);
+        rec2 = page_rec_get_next_low(old_end.rec, false);
       }
 
       /* Copy lock requests on user records to new page and
       reset the lock bits on the old */
 
-      while (rec1 != rec) {
+      while (rec1 != reg.rec) {
         ulint rec1_heap_no;
         ulint rec2_heap_no;
 
@@ -2903,7 +2903,7 @@ void lock_move_rec_list_start(const buf_block_t *new_block,
       }
 
 #ifdef UNIV_DEBUG
-      if (page_rec_is_supremum(rec)) {
+      if (page_rec_is_supremum(reg.rec)) {
         ulint i;
 
         for (i = PAGE_HEAP_NO_USER_LOW; i < lock_rec_get_n_bits(lock); i++) {
@@ -3015,8 +3015,7 @@ void lock_update_split_right(const buf_block_t *right_block,
 @param[in] orig_succ Original successor of infimum on the right page before
 merge
 @param[in] left_block Merged index page which will be discarded */
-void lock_update_merge_right(const buf_block_t *right_block,
-                             const rec_t *orig_succ,
+void lock_update_merge_right(const buf_block_t *right_block, creg_t orig_succ,
                              const buf_block_t *left_block) {
   locksys::Shard_latches_guard guard{UT_LOCATION_HERE, *left_block,
                                      *right_block};
@@ -3025,7 +3024,7 @@ void lock_update_merge_right(const buf_block_t *right_block,
   successor of infimum on the right page, to which the left page was merged. */
 
   lock_rec_inherit_to_gap(right_block, left_block,
-                          page_rec_get_heap_no(orig_succ),
+                          page_rec_get_heap_no(orig_succ.rec),
                           PAGE_HEAP_NO_SUPREMUM);
 
   /* Reset the locks on the supremum of the left page, releasing waiting
@@ -3110,17 +3109,17 @@ void lock_update_split_left(const buf_block_t *right_block,
 @param[in] orig_pred Original predecessor of supremum on the left page before
 merge
 @param[in] right_block Merged index page which will be discarded */
-void lock_update_merge_left(const buf_block_t *left_block,
-                            const rec_t *orig_pred,
+void lock_update_merge_left(const buf_block_t *left_block, creg_t orig_pred,
                             const buf_block_t *right_block) {
   const rec_t *left_next_rec;
 
-  ut_ad(left_block->frame == page_align(orig_pred));
+  ut_ad(left_block->frame == page_align(orig_pred.rec));
+  ut_ad(orig_pred.in_page());
 
   locksys::Shard_latches_guard guard{UT_LOCATION_HERE, *left_block,
                                      *right_block};
 
-  left_next_rec = page_rec_get_next_const(orig_pred);
+  left_next_rec = page_rec_get_next_const(orig_pred.rec);
 
   if (!page_rec_is_supremum(left_next_rec)) {
     /* Inherit the locks on the supremum of the left page to the
@@ -4435,7 +4434,7 @@ static void lock_rec_print(FILE *file,         /*!< in: file where to print */
                            const lock_t *lock) /*!< in: record type lock */
 {
   mtr_t mtr;
-  Rec_offsets offsets;
+  Slice_ctx sctx;
 
   ut_a(lock_get_type_low(lock) == LOCK_REC);
   const auto page_id = lock->rec_lock.page_id;
@@ -4490,12 +4489,12 @@ static void lock_rec_print(FILE *file,         /*!< in: file where to print */
     fprintf(file, "Record lock, heap no %lu", (ulong)i);
 
     if (block) {
-      const rec_t *rec;
+      creg_t reg;
 
-      rec = page_find_rec_with_heap_no(buf_block_get_frame(block), i);
+      reg = page_find_reg_with_heap_no(buf_block_get_frame(block), i);
 
       putc(' ', file);
-      rec_print_new(file, rec, offsets.compute(rec, lock->index));
+      rec_print_new(file, sctx.get_offsets(reg, lock->index, ULINT_UNDEFINED));
     }
 
     putc('\n', file);
@@ -4590,7 +4589,7 @@ void lock_print_info_summary(FILE *file) {
   fprintf(file, "\n");
 
   fprintf(file, "History list length " UINT64PF "\n",
-          trx_sys->rseg_history_len.load());
+          trx_sys->update_rseg_history_len.load());
 
 #ifdef PRINT_NUM_OF_LOCK_STRUCTS
   fprintf(file, "Total number of lock structs in row lock hash table %zu\n",
@@ -4997,21 +4996,20 @@ namespace locksys {
 @param[in]  index     index, or NULL if not known
 @param[in]  offsets   rec_get_offsets(rec, index) */
 static void rec_queue_validate_latched(const buf_block_t *block,
-                                       const rec_t *rec,
-                                       const dict_index_t *index,
-                                       const ulint *offsets) {
+                                       const Slice *slc,
+                                       const dict_index_t *index) {
   ut_ad(owns_page_shard(block->get_page_id()));
   ut_ad(mutex_own(&trx_sys->mutex));
-  ut_a(rec);
-  ut_a(block->frame == page_align(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
-  ut_ad(!page_rec_is_comp(rec) == !rec_offs_comp(offsets));
+  ut_a(slc && slc->rec());
+  ut_a(block->frame == page_align(slc->reg()));
+  ut_ad(slc->is_positioned(index));
+  ut_ad(!page_rec_is_comp(slc->rec()) == !rec_offs_comp(slc->offsets()));
   ut_ad(!index || index->is_clustered() || !dict_index_is_online_ddl(index));
 
-  ulint heap_no = page_rec_get_heap_no(rec);
+  ulint heap_no = page_rec_get_heap_no(slc->rec());
   RecID rec_id{block, heap_no};
 
-  if (!page_rec_is_user_rec(rec)) {
+  if (!page_rec_is_user_rec(slc->rec())) {
     lock_sys->rec_hash.find_on_record(rec_id, [&](lock_t *lock) {
       ut_ad(!trx_is_ac_nl_ro(lock->trx));
 
@@ -5038,8 +5036,7 @@ static void rec_queue_validate_latched(const buf_block_t *block,
     /* Unlike the non-debug code, this invariant can only succeed
     if the check and assertion are covered by the lock_sys latch. */
 
-    lizard::lock_clust_or_panda_rec_some_has_impl(rec, index, offsets,
-                                                  &txn_rec);
+    lizard::lock_clust_or_panda_rec_some_has_impl(slc, index, &txn_rec);
     trx_sys->latch_and_execute_with_active_trx(
         txn_rec.trx_id,
         [&](const trx_t *impl_trx) {
@@ -5105,15 +5102,14 @@ static void rec_queue_validate_latched(const buf_block_t *block,
 @param[in]  index     index, or NULL if not known
 @param[in]  offsets   rec_get_offsets(rec, index) */
 static void rec_queue_latch_and_validate(const buf_block_t *block,
-                                         const rec_t *rec,
-                                         const dict_index_t *index,
-                                         const ulint *offsets) {
+                                         const Slice *slc,
+                                         const dict_index_t *index) {
   ut_ad(!owns_exclusive_global_latch());
   ut_ad(!mutex_own(&trx_sys->mutex));
 
   Shard_latch_guard guard{UT_LOCATION_HERE, block->get_page_id()};
   mutex_enter(&trx_sys->mutex);
-  rec_queue_validate_latched(block, rec, index, offsets);
+  rec_queue_validate_latched(block, slc, index);
   mutex_exit(&trx_sys->mutex);
 }
 
@@ -5121,18 +5117,19 @@ static void rec_queue_latch_and_validate(const buf_block_t *block,
 @param[in]  block     buffer block containing rec
 @param[in]  rec       record to look at
 @param[in]  index     index, or NULL if not known */
-static void rec_queue_latch_and_validate(const buf_block_t *block,
-                                         const rec_t *rec,
+static void rec_queue_latch_and_validate(const buf_block_t *block, creg_t reg,
                                          const dict_index_t *index) {
-  rec_queue_latch_and_validate(block, rec, index,
-                               Rec_offsets().compute(rec, index));
+  ut_ad(block->frame == page_align(reg));
+  ut_ad(reg.in_page());
+  rec_queue_latch_and_validate(
+      block, Slice_ctx().get_offsets(reg, index, ULINT_UNDEFINED), index);
 }
 }  // namespace locksys
 
 static void lock_rec_validate_page(
     const buf_block_t *block) /*!< in: buffer block */
 {
-  Rec_offsets offsets;
+  Slice_ctx sctx;
 
   ut_ad(!locksys::owns_exclusive_global_latch());
 
@@ -5149,10 +5146,11 @@ static void lock_rec_validate_page(
     if (!sync_check_find(SYNC_FSP)) {
       for (size_t i = 0; i < lock_rec_get_n_bits(lock); i++) {
         if (i == PAGE_HEAP_NO_SUPREMUM || lock_rec_get_nth_bit(lock, i)) {
-          const rec_t *rec = page_find_rec_with_heap_no(block->frame, i);
-          ut_a(rec);
+          creg_t reg = page_find_reg_with_heap_no(block->frame, i);
+          ut_a(reg.is_not_null());
           locksys::rec_queue_validate_latched(
-              block, rec, lock->index, offsets.compute(rec, lock->index));
+              block, sctx.get_offsets(reg, lock->index, ULINT_UNDEFINED),
+              lock->index);
         }
       }
     }
@@ -5272,8 +5270,8 @@ dberr_t lock_rec_insert_check_and_lock(
   dberr_t err = DB_SUCCESS;
   auto inherit_in = *inherit;
   trx_t *trx = thr_get_trx(thr);
-  const rec_t *next_rec = page_rec_get_next_const(rec);
-  ulint heap_no = page_rec_get_heap_no(next_rec);
+  creg_t next_reg = page_rec_get_next_creg(rec);
+  ulint heap_no = page_rec_get_heap_no(next_reg.rec);
 
   {
     locksys::Shard_latch_guard guard{UT_LOCATION_HERE, block->get_page_id()};
@@ -5342,7 +5340,7 @@ dberr_t lock_rec_insert_check_and_lock(
       break;
   }
 
-  ut_d(locksys::rec_queue_latch_and_validate(block, next_rec, index));
+  ut_d(locksys::rec_queue_latch_and_validate(block, next_reg, index));
   ut_ad(err == DB_SUCCESS || err == DB_LOCK_WAIT || err == DB_DEADLOCK);
 
   return (err);
@@ -5354,15 +5352,15 @@ dberr_t lock_rec_insert_check_and_lock(
  function has completed. */
 static void lock_rec_convert_impl_to_expl_for_trx(
     const buf_block_t *block, /*!< in: buffer block of rec */
-    const rec_t *rec,         /*!< in: user record on page */
+    const Slice *slc,         /*!< in: user record on page */
     dict_index_t *index,      /*!< in: index of record */
-    const ulint *offsets,     /*!< in: rec_get_offsets(rec, index) */
     txn_rw_t &txn_rw,         /**!< in/out: active transaction */
     ulint heap_no)            /*!< in: rec heap number to lock */
 {
   trx_t *trx = txn_rw.trx;
   ut_ad(trx_is_referenced(trx));
   ut_ad(txn_rw.was_slot_fixed());
+  ut_ad(slc && slc->is_positioned(index));
 
   DEBUG_SYNC_C("before_lock_rec_convert_impl_to_expl_for_trx");
   {
@@ -5387,9 +5385,7 @@ static void lock_rec_convert_impl_to_expl_for_trx(
 #ifdef UNIV_DEBUG
     if (index->is_clustered() || index->is_panda()) {
       txn_rec_t txn_rec;
-      lizard::lock_clust_or_panda_rec_some_has_impl(
-          rec, index, offsets ? offsets : Rec_offsets().compute(rec, index),
-          &txn_rec);
+      lizard::lock_clust_or_panda_rec_some_has_impl(slc, index, &txn_rec);
       ut_a(trx->id == txn_rec.trx_id);
     }
 #endif
@@ -5417,38 +5413,39 @@ static void lock_rec_convert_impl_to_expl_for_trx(
   DEBUG_SYNC_C("after_lock_rec_convert_impl_to_expl_for_trx");
 }
 
-void lock_rec_convert_impl_to_expl(const buf_block_t *block, const rec_t *rec,
-                                   dict_index_t *index, const ulint *offsets,
+void lock_rec_convert_impl_to_expl(const buf_block_t *block, const Slice *slc,
+                                   dict_index_t *index,
                                    const trx_t *optional_trx) {
   txn_rw_t txn_rw;
 
   ut_ad(!locksys::owns_exclusive_global_latch());
-  ut_ad(page_rec_is_user_rec(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
-  ut_ad(!page_rec_is_comp(rec) == !rec_offs_comp(offsets));
+  ut_ad(page_rec_is_user_rec(slc->rec()));
+  ut_ad(slc->is_positioned(index));
+
+  ut_ad(!page_rec_is_comp(slc->rec()) == !rec_offs_comp(slc->offsets()));
   ut_ad(!index->table->is_temporary());
 
   DEBUG_SYNC_C("lock_rec_convert_impl_to_expl");
 
   if (index->is_clustered() || index->is_panda()) {
     txn_rec_t txn_rec;
-    lizard::lock_clust_or_panda_rec_some_has_impl(rec, index, offsets,
-                                                  &txn_rec);
+    lizard::lock_clust_or_panda_rec_some_has_impl(slc, index, &txn_rec);
     txn_rw = lizard::txn_rw_is_active(&txn_rec, true, optional_trx);
   } else {
     ut_ad(!dict_index_is_online_ddl(index));
+    txn_rw =
+        lizard::lock_sec_rec_some_has_impl(slc, index, optional_trx);
 
-    txn_rw = lock_sec_rec_some_has_impl(rec, index, offsets, optional_trx);
     if (txn_rw.trx) {
       DEBUG_SYNC_C("lock_rec_convert_impl_to_expl_will_validate");
       ut_ad(txn_rw.was_slot_fixed());
       ut_ad(!lock_rec_other_trx_holds_expl(LOCK_S | LOCK_REC_NOT_GAP, txn_rw,
-                                           rec, block));
+                                           slc->rec(), block));
     }
   }
 
   if (txn_rw.trx != nullptr) {
-    ulint heap_no = page_rec_get_heap_no(rec);
+    ulint heap_no = page_rec_get_heap_no(slc->rec());
 
     ut_ad(trx_is_referenced(txn_rw.trx));
     ut_ad(txn_rw.was_slot_fixed());
@@ -5457,8 +5454,7 @@ void lock_rec_convert_impl_to_expl(const buf_block_t *block, const rec_t *rec,
     explicit x-lock set on the record, set one for it.
     trx cannot be committed until the ref count is zero. */
 
-    lock_rec_convert_impl_to_expl_for_trx(block, rec, index, offsets, txn_rw,
-                                          heap_no);
+    lock_rec_convert_impl_to_expl_for_trx(block, slc, index, txn_rw, heap_no);
 
     ut_ad(!txn_rw.was_slot_fixed());
   }
@@ -5475,32 +5471,31 @@ dberr_t lock_clust_rec_modify_check_and_lock(
     ulint flags,              /*!< in: if BTR_NO_LOCKING_FLAG
                               bit is set, does nothing */
     const buf_block_t *block, /*!< in: buffer block of rec */
-    const rec_t *rec,         /*!< in: record which should be
+    const Slice *slc,         /*!< in: record which should be
                               modified */
     dict_index_t *index,      /*!< in: clustered index */
-    const ulint *offsets,     /*!< in: rec_get_offsets(rec, index) */
     que_thr_t *thr)           /*!< in: query thread */
 {
   dberr_t err;
   ulint heap_no;
   lock_ignore_t ignore;
 
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  ut_ad(slc->is_positioned(index));
   ut_ad(index->is_clustered());
-  ut_ad(block->frame == page_align(rec));
+  ut_ad(block->frame == page_align(slc->reg()));
 
   if (flags & BTR_NO_LOCKING_FLAG) {
     return (DB_SUCCESS);
   }
   ut_ad(!index->table->is_temporary());
 
-  heap_no = rec_offs_comp(offsets) ? rec_get_heap_no_new(rec)
-                                   : rec_get_heap_no_old(rec);
+  heap_no = rec_offs_comp(slc->offsets()) ? rec_get_heap_no_new(slc->rec())
+                                          : rec_get_heap_no_old(slc->rec());
 
   /* If a transaction has no explicit x-lock set on the record, set one
   for it */
 
-  lock_rec_convert_impl_to_expl(block, rec, index, offsets, thr_get_trx(thr));
+  lock_rec_convert_impl_to_expl(block, slc, index, thr_get_trx(thr));
 
   {
     locksys::Shard_latch_guard guard{UT_LOCATION_HERE, block->get_page_id()};
@@ -5512,7 +5507,7 @@ dberr_t lock_clust_rec_modify_check_and_lock(
     MONITOR_INC(MONITOR_NUM_RECLOCK_REQ);
   }
 
-  ut_d(locksys::rec_queue_latch_and_validate(block, rec, index, offsets));
+  ut_d(locksys::rec_queue_latch_and_validate(block, slc, index));
 
   if (err == DB_SUCCESS_LOCKED_REC) {
     err = DB_SUCCESS;
@@ -5528,11 +5523,11 @@ dberr_t lock_sec_rec_modify_check_and_lock(
     ulint flags,         /*!< in: if BTR_NO_LOCKING_FLAG
                          bit is set, does nothing */
     buf_block_t *block,  /*!< in/out: buffer block of rec */
-    const rec_t *rec,    /*!< in: record which should be
-                         modified; NOTE: as this is a secondary
-                         index, we always have to modify the
-                         clustered index record first: see the
-                         comment below */
+    creg_t reg,          /*!< in: record which should be
+                               modified; NOTE: as this is a secondary
+                               index, we always have to modify the
+                               clustered index record first: see the
+                               comment below */
     dict_index_t *index, /*!< in: secondary index */
     que_thr_t *thr,      /*!< in: query thread
                          (can be NULL if BTR_NO_LOCKING_FLAG) */
@@ -5543,7 +5538,8 @@ dberr_t lock_sec_rec_modify_check_and_lock(
   lock_ignore_t ignore;
 
   ut_ad(!dict_index_is_online_ddl(index) || (flags & BTR_CREATE_FLAG));
-  ut_ad(block->frame == page_align(rec));
+  ut_ad(block->frame == page_align(reg));
+  ut_ad(reg.in_page());
 
   if (flags & BTR_NO_LOCKING_FLAG) {
     return (DB_SUCCESS);
@@ -5551,7 +5547,7 @@ dberr_t lock_sec_rec_modify_check_and_lock(
   ut_ad(!index->table->is_temporary());
   ut_ad(!index->is_clustered());
 
-  heap_no = page_rec_get_heap_no(rec);
+  heap_no = page_rec_get_heap_no(reg.rec);
 
   /* Another transaction cannot have an implicit lock on the record,
   because when we come here, we already have modified the clustered
@@ -5568,7 +5564,7 @@ dberr_t lock_sec_rec_modify_check_and_lock(
     MONITOR_INC(MONITOR_NUM_RECLOCK_REQ);
   }
 
-  ut_d(locksys::rec_queue_latch_and_validate(block, rec, index));
+  ut_d(locksys::rec_queue_latch_and_validate(block, reg, index));
 
   if (err == DB_SUCCESS || err == DB_SUCCESS_LOCKED_REC) {
     /* Update the page max trx id field */
@@ -5584,28 +5580,27 @@ dberr_t lock_sec_rec_modify_check_and_lock(
 }
 
 dberr_t lock_sec_rec_read_check_and_lock(
-    const lock_duration_t duration, const buf_block_t *block, const rec_t *rec,
-    dict_index_t *index, const ulint *offsets, const select_mode sel_mode,
-    const lock_mode mode, const ulint gap_mode, que_thr_t *thr,
-    const lock_ignore_t &ignore) {
+    const lock_duration_t duration, const buf_block_t *block, const Slice *slc,
+    dict_index_t *index, const select_mode sel_mode, const lock_mode mode,
+    const ulint gap_mode, que_thr_t *thr, const lock_ignore_t &ignore) {
   dberr_t err;
   ulint heap_no;
 
   ut_ad(!index->is_clustered());
   ut_ad(!dict_index_is_online_ddl(index));
-  ut_ad(block->frame == page_align(rec));
-  ut_ad(page_rec_is_user_rec(rec) || page_rec_is_supremum(rec));
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  ut_ad(block->frame == page_align(slc->reg()));
+  ut_ad(page_rec_is_user_rec(slc->rec()) || page_rec_is_supremum(slc->rec()));
+  ut_ad(slc->is_positioned(index));
   ut_ad(mode == LOCK_X || mode == LOCK_S);
 
   if (srv_read_only_mode || index->table->is_temporary()) {
     return (DB_SUCCESS);
   }
 
-  heap_no = page_rec_get_heap_no(rec);
+  heap_no = page_rec_get_heap_no(slc->rec());
 
-  if (!page_rec_is_supremum(rec)) {
-    lock_rec_convert_impl_to_expl(block, rec, index, offsets, thr_get_trx(thr));
+  if (!page_rec_is_supremum(slc->rec())) {
+    lock_rec_convert_impl_to_expl(block, slc, index, thr_get_trx(thr));
   }
   {
     locksys::Shard_latch_guard guard{UT_LOCATION_HERE, block->get_page_id()};
@@ -5626,7 +5621,7 @@ dberr_t lock_sec_rec_read_check_and_lock(
   }
   DEBUG_SYNC_C("lock_sec_rec_read_check_and_lock_has_locked");
 
-  ut_d(locksys::rec_queue_latch_and_validate(block, rec, index, offsets));
+  ut_d(locksys::rec_queue_latch_and_validate(block, slc, index));
   ut_ad(err == DB_SUCCESS || err == DB_SUCCESS_LOCKED_REC ||
         err == DB_LOCK_IGNORE_CREATE || err == DB_LOCK_WAIT ||
         err == DB_DEADLOCK || err == DB_SKIP_LOCKED || err == DB_LOCK_NOWAIT);
@@ -5634,28 +5629,27 @@ dberr_t lock_sec_rec_read_check_and_lock(
 }
 
 dberr_t lock_clust_rec_read_check_and_lock(
-    const lock_duration_t duration, const buf_block_t *block, const rec_t *rec,
-    dict_index_t *index, const ulint *offsets, const select_mode sel_mode,
-    const lock_mode mode, const ulint gap_mode, que_thr_t *thr,
-    const lock_ignore_t &ignore) {
+    const lock_duration_t duration, const buf_block_t *block, const Slice *slc,
+    dict_index_t *index, const select_mode sel_mode, const lock_mode mode,
+    const ulint gap_mode, que_thr_t *thr, const lock_ignore_t &ignore) {
   dberr_t err;
   ulint heap_no;
   DEBUG_SYNC_C("before_lock_clust_rec_read_check_and_lock");
   ut_ad(index->is_clustered());
-  ut_ad(block->frame == page_align(rec));
-  ut_ad(page_rec_is_user_rec(rec) || page_rec_is_supremum(rec));
+  ut_ad(block->frame == page_align(slc->reg()));
+  ut_ad(page_rec_is_user_rec(slc->rec()) || page_rec_is_supremum(slc->rec()));
   ut_ad(gap_mode == LOCK_ORDINARY || gap_mode == LOCK_GAP ||
         gap_mode == LOCK_REC_NOT_GAP);
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  ut_ad(slc->is_positioned(index));
 
   if (srv_read_only_mode || index->table->is_temporary()) {
     return (DB_SUCCESS);
   }
 
-  heap_no = page_rec_get_heap_no(rec);
+  heap_no = page_rec_get_heap_no(slc->rec());
 
   if (heap_no != PAGE_HEAP_NO_SUPREMUM) {
-    lock_rec_convert_impl_to_expl(block, rec, index, offsets, thr_get_trx(thr));
+    lock_rec_convert_impl_to_expl(block, slc, index, thr_get_trx(thr));
   }
 
   DEBUG_SYNC_C("after_lock_clust_rec_read_check_and_lock_impl_to_expl");
@@ -5678,7 +5672,7 @@ dberr_t lock_clust_rec_read_check_and_lock(
   }
   DEBUG_SYNC_C("after_lock_clust_rec_read_check_and_lock");
 
-  ut_d(locksys::rec_queue_latch_and_validate(block, rec, index, offsets));
+  ut_d(locksys::rec_queue_latch_and_validate(block, slc, index));
 
   ut_ad(err == DB_SUCCESS || err == DB_SUCCESS_LOCKED_REC ||
         err == DB_LOCK_IGNORE_CREATE || err == DB_LOCK_WAIT ||
@@ -5696,10 +5690,10 @@ dberr_t lock_clust_rec_read_check_and_lock(
  @return DB_SUCCESS, DB_LOCK_WAIT, or DB_DEADLOCK */
 dberr_t lock_clust_rec_read_check_and_lock_alt(
     const buf_block_t *block, /*!< in: buffer block of rec */
-    const rec_t *rec,         /*!< in: user record or page
-                              supremum record which should
-                              be read or passed over by a
-                              read cursor */
+    creg_t reg,               /*!< in: user record or page
+                                    supremum record which should
+                                    be read or passed over by a
+                                    read cursor */
     dict_index_t *index,      /*!< in: clustered index */
     lock_mode mode,           /*!< in: mode of the lock which
                               the read cursor should set on
@@ -5710,11 +5704,13 @@ dberr_t lock_clust_rec_read_check_and_lock_alt(
                              LOCK_REC_NOT_GAP */
     que_thr_t *thr)           /*!< in: query thread */
 {
+  ut_ad(block->frame == page_align(reg));
+  ut_ad(reg.in_page());
   lock_ignore_t ignore;
   dberr_t err = lock_clust_rec_read_check_and_lock(
-      lock_duration_t::REGULAR, block, rec, index,
-      Rec_offsets().compute(rec, index), SELECT_ORDINARY, mode, gap_mode, thr,
-      ignore);
+      lock_duration_t::REGULAR, block,
+      Slice_ctx().get_offsets(reg, index, ULINT_UNDEFINED), index,
+      SELECT_ORDINARY, mode, gap_mode, thr, ignore);
 
   if (err == DB_SUCCESS_LOCKED_REC) {
     err = DB_SUCCESS;

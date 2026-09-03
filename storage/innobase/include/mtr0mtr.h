@@ -511,6 +511,10 @@ struct mtr_t {
     return (m_impl.m_state == MTR_STATE_ACTIVE);
   }
 
+  [[nodiscard]] bool is_marked_nolog() const {
+    return (m_impl.m_marked_nolog);
+  }
+
   /** Get flush observer
   @return flush observer */
   [[nodiscard]] Flush_observer *get_flush_observer() const {

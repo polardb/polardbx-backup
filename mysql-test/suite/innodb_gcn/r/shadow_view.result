@@ -1,0 +1,29 @@
+SET @base_seq = (SELECT CAST(variable_value AS UNSIGNED) FROM performance_schema.global_status WHERE variable_name = 'Lizard_current_gcn');
+show global status like "single_shard_read_gcn_too_old";
+Variable_name	Value
+Single_shard_read_gcn_too_old	0
+create table t1 (c1 int primary key, c2 int);
+insert into t1 values (1, 10);
+create table t2 (c1 int primary key, c2 int);
+insert into t2 values (1, 10);
+begin;
+set innodb_current_snapshot_seq = 1;
+select * from t1 inner join t2 where t1.c1 = t2.c1;
+c1	c2	c1	c2
+1	10	1	10
+select * from t1 inner join t1 as t1_alias where t1.c1 = t1_alias.c1;
+c1	c2	c1	c2
+1	10	1	10
+select * from t1 union all select * from t2;
+c1	c2
+1	10
+1	10
+rollback;
+begin;
+set innodb_current_snapshot_seq = 1;
+select * from t1 union all select * from t2 as of gcn #snapshot_gcn
+c1	c2
+1	10
+1	10
+rollback;
+drop table t1, t2;

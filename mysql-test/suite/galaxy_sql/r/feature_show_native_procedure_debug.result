@@ -52,17 +52,18 @@ dbms_undo	trunc_status	ADMIN_PROC	NULL
 dbms_xa	ac_commit	TRANS_PROC	VARCHAR, VARCHAR, LONGLONG, LONGLONG, VARCHAR, LONGLONG, LONGLONG
 dbms_xa	ac_prepare	TRANS_PROC	VARCHAR, VARCHAR, LONGLONG, LONGLONG, LONGLONG, LONGLONG
 dbms_xa	advance_gcn_no_flush	ADMIN_PROC	LONGLONG
+dbms_xa	advance_retention_gcn_no_flush	ADMIN_PROC	LONGLONG
 dbms_xa	find_by_xid	TRANS_PROC	VARCHAR, VARCHAR, LONGLONG
 dbms_xa	find_by_xid_with_hint	TRANS_PROC	VARCHAR, VARCHAR, LONGLONG, LONGLONG
 dbms_xa	prepare_with_trx_slot	TRANS_PROC	VARCHAR, VARCHAR, LONGLONG
 dbms_xa	send_heartbeat	ADMIN_PROC	NULL
 mysql	dummy	ADMIN_PROC	NULL
 mysql	dummy_2	ADMIN_PROC	LONGLONG, VARCHAR
+polarx	changeset_backpressure	ADMIN_PROC	NULL
 polarx	changeset_fetch	ADMIN_PROC	NULL
 polarx	changeset_finish	ADMIN_PROC	NULL
 polarx	changeset_start	ADMIN_PROC	NULL
 polarx	changeset_stats	ADMIN_PROC	NULL
-polarx	changeset_stop	ADMIN_PROC	NULL
 polarx	changeset_times	ADMIN_PROC	NULL
 xrpc	cmd	ADMIN_PROC	VARCHAR
 xrpc	perf_hist	ADMIN_PROC	VARCHAR

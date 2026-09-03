@@ -29,11 +29,14 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
  Created 2020-03-27 by Jianwei.zhao
  *******************************************************/
+#include "sql_class.h"
 
+#include "ha_innodb.h"
 #include "trx0rseg.h"
 
 #include "lizard0cmmt0types.h"
 #include "lizard0txn.h"
+#include "lizard0txn0slot0undo.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
 #include "lizard0xa.h"
@@ -88,10 +91,165 @@ void txn_desc_t::xa_copy_when_commit(const gcn_tuple_t &xa_gcn,
 
 namespace lizard {
 
-slot_addr_t txn_sys_t::SLOT_ADDR_NO_REDO = {
-    SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_NO_REDO};
+/**
+  Write the scn into the buffer
+  @param[in/out]    ptr       buffer
+  @param[in]        txn_desc  txn description
+*/
+void trx_write_scn(byte *ptr, const txn_desc_t *txn_desc) {
+  ut_ad(ptr && txn_desc);
+  ut_ad(txn_desc->is_slot_alloced());
+  trx_write_scn(ptr, txn_desc->cmmt.scn);
+}
 
-slot_addr_t txn_sys_t::SLOT_ADDR_NULL = {0, 0, 0};
+/**
+  Write the UBA into the buffer
+  @param[in/out]    ptr       buffer
+  @param[in]        txn_desc  txn description
+*/
+void trx_write_undo_ptr(byte *ptr, const txn_desc_t *txn_desc) {
+  ut_ad(ptr && txn_desc);
+  ut_ad(txn_desc->is_slot_alloced());
+  trx_write_undo_ptr(ptr, txn_desc->undo_ptr);
+}
+
+/**
+  Write the gcn into the buffer
+  @param[in/out]    ptr       buffer
+  @param[in]        txn_desc  txn description
+*/
+void trx_write_gcn(byte *ptr, const txn_desc_t *txn_desc) {
+  ut_ad(ptr && txn_desc);
+  ut_ad(txn_desc->is_slot_alloced());
+  trx_write_gcn(ptr, txn_desc->cmmt.gcn);
+}
+
+/** Get txn undo if allocated. */
+trx_undo_t *trx_get_txn_undo(const trx_t *trx) {
+  if (trx && trx_is_txn_rseg_assigned(trx) && trx_is_txn_rseg_updated(trx))
+    return trx->rsegs.m_txn.txn_undo;
+
+  return nullptr;
+}
+
+/**
+  Always assign a txn undo log for transaction.
+
+  @param[in]        trx         current transaction
+
+  @return           DB_SUCCESS  Success
+*/
+dberr_t trx_always_assign_txn_slot(trx_t *trx) {
+  dberr_t err = DB_SUCCESS;
+  trx_undo_t *undo = nullptr;
+  txn_slot_ptr_t *undo_ptr = nullptr;
+
+  ut_ad(trx);
+  /** Txn rollback segment should have been allocated */
+  ut_ad(trx_is_txn_rseg_assigned(trx));
+
+  /** At least one of m_redo or m_noredo rollback segment has been allocated */
+  ut_ad(trx_is_rseg_assigned(trx));
+
+  ut_ad(mutex_own(&(trx->undo_mutex)));
+
+  undo_ptr = &trx->rsegs.m_txn;
+  ut_ad(undo_ptr);
+
+  if (undo_ptr->txn_undo == nullptr) {
+    /**
+      Update undo will allocated until prepared state for GTID persist,
+      But here we didn't allowed for txn undo.
+    */
+    ut_ad(!(trx_state_eq(trx, TRX_STATE_PREPARED)));
+    ut_ad(trx->txn_desc.is_whole_initial());
+
+    err = txn_slot_assign_undo(trx, undo_ptr, TRX_UNDO_TXN);
+    undo = undo_ptr->txn_undo;
+
+    if (undo == nullptr) {
+      lizard_error(ER_LIZARD) << "Could not allocate transaction undo log";
+      ut_ad(err != DB_SUCCESS);
+    } else {
+      ut_ad(undo->slot_addr.is_redo());
+      /** Only allocate log header, */
+      undo->empty = true;
+
+      ut_ad(undo->slot_addr.equal_with(undo->space, undo->hdr_page_no,
+                                       undo->hdr_offset));
+
+      trx_mutex_enter(trx);
+      trx->txn_desc.assemble_undo_ptr(undo->slot_addr);
+      trx_mutex_exit(trx);
+
+      ut_ad(undo->prev_image.is_alloced());
+    }
+  } else {
+    ut_ad(trx->txn_desc.is_slot_alloced());
+  }
+
+  return err;
+}
+
+/** Allocate txn undo and return transaction slot address.
+ *
+ * @param[in]   trx
+ * @param[out]  Slot address
+ * @param[out]  trx_id
+ *
+ * @retval  DB_SUCCESS
+ * @retval  DB_ERROR
+ **/
+dberr_t trx_assign_txn_slot(trx_t *trx, slot_ptr_t *slot_ptr,
+                                 trx_id_t *trx_id) {
+  dberr_t err = DB_SUCCESS;
+
+  ut_ad(trx_is_registered_for_2pc(trx) && trx_is_started(trx) && trx->id != 0 &&
+        !trx->read_only && !trx->internal);
+
+  ut_ad(trx_is_txn_rseg_assigned(trx));
+
+  auto undo_ptr = &trx->rsegs.m_txn;
+  if (!undo_ptr->txn_undo) {
+    // auto &gtid_persistor = clone_sys->get_gtid_persistor();
+    // gtid_persistor.set_persist_gtid(trx, true);
+    /** For External XA transaction, THD::se_persists_gtid must be always true.
+    That's mean that the GTID is always persisted by SE for External XA
+    transaction.
+
+    Now this function is only used for External XA transaction, so the GTID must
+    be always persisted by SE. If in the future, this function is not only used
+    for External XA transaction, the gtid_persistor.set_persist_gtid might be
+    called to set the SE_GTID_PERSIST flag. */
+    /**
+      Revision:
+      For group update (hotspot), the follower might update nothing but only
+      generate binlog. It means that the GTID might be also assigned but the
+      SE hasn't persist the GTID. We fit it so that the GTID is also persisted
+      by SE.
+    */
+    ut_ad(trx->mysql_thd &&
+          ((trx->mysql_thd->get_transaction() &&
+            !trx->mysql_thd->get_transaction()->xid_state()->has_state(
+                XID_STATE::XA_NOTR))));
+
+    mutex_enter(&trx->undo_mutex);
+    err = trx_always_assign_txn_slot(trx);
+    mutex_exit(&trx->undo_mutex);
+  }
+
+  if (err == DB_SUCCESS && slot_ptr) {
+    ut_ad(undo_ptr->txn_undo);
+    *slot_ptr = undo_ptr->txn_undo->slot_addr.encode();
+  }
+
+  if (err == DB_SUCCESS && trx_id) {
+    *trx_id = trx->id;
+  }
+
+  return err;
+}
+
 
 /**
  * prepare_in_tc is treated as first phase commit within 2PC, so we should
@@ -133,23 +291,21 @@ proposal_mark_t trx_prepare_in_tc_mark(trx_t *trx, trx_undo_t *undo,
   ut_ad(undo->tags_allocated());
   /** 1. Set async commit flag. */
   undo->allocate_ac_prepare();
-  mlog_write_ulint(log_hdr + TXN_UNDO_LOG_EXT_STORAGE, undo->xes_storage,
-                   MLOG_1BYTE, mtr);
+  txn_slot_hdr_write_ext_storage(log_hdr, undo->xes_storage, mtr);
 
   /** 2. Write proposal mark. */
   undo->pmmt = pmmt;
-  mlog_write_ull(log_hdr + TXN_UNDO_LOG_XES_AC_PROPOSAL_GCN, pmmt.gcn, mtr);
+  txn_slot_hdr_write_ac_proposal_gcn(log_hdr, pmmt.gcn, mtr);
 
   if (pmmt.csr == CSR_ASSIGNED) {
     undo->set_ac_csr_assigned_on_tags();
   } else {
     ut_a(!undo->ac_csr_assigned_on_tags());
   }
-  mlog_write_ulint(log_hdr + TXN_UNDO_LOG_XES_TAGS, undo->tags, MLOG_2BYTES,
-                   mtr);
+  txn_slot_hdr_write_xes_tags(log_hdr, undo->tags, mtr);
 
   undo->branch = xa_branch;
-  txn_undo_hdr_write_xa_branch(log_hdr, xa_branch, mtr);
+  txn_slot_hdr_write_xa_branch(log_hdr, xa_branch, mtr);
 
   return pmmt;
 }
@@ -190,7 +346,7 @@ commit_mark_t trx_commit_mark(trx_t *trx, commit_mark_t *cmmt_ptr,
   ut_ad(trx_state_eq(trx, TRX_STATE_PREPARED) ||
         trx_state_eq(trx, TRX_STATE_ACTIVE));
 
-  trx_undo_page_validation(undo_hdr_page);
+  ut_ad(trx_undo_page_validate(undo_hdr_page));
 
   /** Here we didn't hold trx_sys mutex */
   ut_ad(!trx_sys_mutex_own());
@@ -210,7 +366,7 @@ commit_mark_t trx_commit_mark(trx_t *trx, commit_mark_t *cmmt_ptr,
   ut_ad(hdr_offset == mach_read_from_2(seg_hdr + TRX_UNDO_LAST_LOG));
 
   undo_hdr = undo_hdr_page + hdr_offset;
-  ut_ad(!trx_undo_hdr_cmmt_committed(undo_hdr, mtr));
+  ut_ad(!trx_undo_hdr_read_cmmt(undo_hdr, mtr).is_alloced());
 
   /* Step 1: modify trx->scn */
   if (cmmt_ptr == nullptr) {
@@ -228,7 +384,7 @@ commit_mark_t trx_commit_mark(trx_t *trx, commit_mark_t *cmmt_ptr,
 
   /* Step 2: modify undo header. */
   trx_undo_hdr_write_cmmt(undo_hdr, cmmt, mtr);
-  ut_ad(trx_undo_hdr_cmmt_committed(undo_hdr, mtr));
+  ut_ad(trx_undo_hdr_read_cmmt(undo_hdr, mtr).is_alloced());
 
   /* Step 3: modify undo->scn */
   ut_ad(undo->cmmt.is_initial());
@@ -363,7 +519,7 @@ void trx_resurrect_txn(trx_t *trx, trx_undo_t *undo, trx_rseg_t *rseg) {
  @return lsn_t: lsn assigned for commit of scheduled rollback segment */
 lsn_t txn_prepare_low(
     trx_t *trx,               /*!< in/out: transaction */
-    txn_undo_ptr_t *undo_ptr, /*!< in/out: pointer to rollback
+    txn_slot_ptr_t *undo_ptr, /*!< in/out: pointer to rollback
                               segment scheduled for prepare. */
     mtr_t *mtr) {
   ut_ad(mtr);
@@ -590,8 +746,8 @@ struct Find_txn_slot_by_xid {
         undo_page, mtr,
         [&](const page_t *undo_page, const trx_ulogf_t *log_hdr,
             mtr_t *mtr) -> bool {
-          return txn_undo_hdr_read_by_xid(m_xid, undo_page, log_hdr, mtr,
-                                          m_txn_slot);
+          return txn_slot_hdr_read_txn_slot_by_xid(m_xid, undo_page, log_hdr, mtr,
+                                               m_txn_slot);
         });
 
     m_searched_pages->insert(page_no);

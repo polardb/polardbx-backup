@@ -60,6 +60,13 @@ struct Parallel_cursor;
 /** Innodb B-tree index fill factor for bulk load. */
 extern long fill_factor;
 
+/** Maximum number of times the page can be encoded by using prefix
+compression. */
+extern ulong spc_encode_attempts;
+
+/** Minimum data save ratio for prefix compression. */
+extern ulong spc_encode_threshold;
+
 /** Variable specifying the number of FTS parser threads to use. */
 extern ulong fts_parser_threads;
 
@@ -142,7 +149,7 @@ struct Dup {
   /** Report a duplicate key.
   @param[in] entry              For reporting duplicate key.
   @param[in] offsets            Row offsets */
-  void report(const mrec_t *entry, const ulint *offsets) noexcept;
+  void report(const Slice *slc) noexcept;
 
   /** @return true if no duplicates reported yet. */
   [[nodiscard]] bool empty() const noexcept { return m_n_dup == 0; }

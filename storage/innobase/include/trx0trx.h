@@ -57,11 +57,13 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "sql/handler.h"  // Xa_state_list
 #include "srv0srv.h"
 
-#include "lizard0gp0types.h"
+#include "lizard0cmmt0cache.h"
 #include "lizard0gcs0read.h"
 #include "lizard0read0xa.h"
-#include "lizard0trx.h"
+#include "lizard0trx0types.h"
+#include "lizard0txn0slot0undo.h"
 #include "lizard0undo0types.h"
+#include "lizard0gp0types.h"
 
 namespace komodo {
 class XA_specification;
@@ -219,6 +221,9 @@ void trx_mark_sql_stat_end(trx_t *trx); /*!< in: trx handle */
  within the same transaction will get the same read view, which is created
  when this function is first called for a new started transaction. */
 lizard::Vision *trx_assign_read_view(trx_t *trx); /*!< in: active transaction */
+
+lizard::Shadow_view *trx_assign_shadow_read_view(
+    trx_t *trx); /*!< in: active transaction */
 
 /** @return the transaction's read view or NULL if one not assigned. */
 static inline lizard::Vision *trx_get_vision(trx_t *trx);
@@ -683,7 +688,7 @@ struct trx_rsegs_t {
   trx_undo_ptr_t m_noredo;
 
   /** Lizard: txn undo */
-  txn_undo_ptr_t m_txn;
+  txn_slot_ptr_t m_txn;
 };
 
 enum trx_rseg_type_t {
@@ -835,6 +840,8 @@ struct trx_t {
   //                       transaction, or NULL if not yet set */
 
   lizard::Vision vision;
+
+  lizard::Shadow_view shadow_view;
 
   UT_LIST_NODE_T(trx_t)
   trx_list; /*!< list of transactions;
@@ -1201,6 +1208,8 @@ struct trx_t {
   int tid_shard_no;
 
   lizard::Plain_ccache *ccache;
+
+  lizard::commit_rsegs_t commit_rsegs;
 };
 
 #ifndef UNIV_HOTBACKUP

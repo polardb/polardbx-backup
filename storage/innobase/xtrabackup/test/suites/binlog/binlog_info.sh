@@ -31,7 +31,8 @@ EOF
     xtrabackup --backup --target-dir=$topdir/backup
 
     binlog_file=`get_binlog_file`
-    binlog_pos=`get_binlog_pos`
+    #consensus use last_apply_index instead of Position in xtrabackup_binlog_info
+    binlog_apply_index=`get_apply_index`
 
     verify_binlog_info_on
 
@@ -52,17 +53,9 @@ function verify_binlog_info_on()
 {
     normalize_path $xb_binlog_info
 
-    if [ $gtid = 1 ]
-    then
-		run_cmd diff -u $xb_binlog_info - <<EOF
-$binlog_file	$binlog_pos	$gtid_executed
+    run_cmd diff -u $xb_binlog_info - <<EOF
+$binlog_file	$binlog_apply_index
 EOF
-	else
-		run_cmd diff -u $xb_binlog_info - <<EOF
-$binlog_file	$binlog_pos
-EOF
-	fi
-
 }
 
 test_binlog_info

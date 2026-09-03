@@ -178,9 +178,10 @@ void gp_wait_suspend_thread(trx_t *trx);
   @retval         true    visible = true
   @retval         false
 */
-bool gp_clust_or_panda_rec_cons_read_sees(
-    trx_t *trx, const rec_t *rec, dict_index_t *index, const ulint *offsets,
-    btr_pcur_t *pcur, lizard::Vision *vision, dberr_t *error);
+bool gp_clust_or_panda_rec_cons_read_sees(trx_t *trx, const Slice *slc,
+                                          dict_index_t *index, btr_pcur_t *pcur,
+                                          lizard::Vision *vision,
+                                          dberr_t *error);
 
 /**
   Cancal all blocked global query when commit

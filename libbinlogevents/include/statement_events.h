@@ -542,8 +542,19 @@ class Query_event : public Binary_log_event {
 
     /*
       Replicate opt_index_format_panda_enabled.
+      Private codes are allocated from 255 downward (deployment order).
     */
-    Q_OPT_INDEX_FORMAT_PANDA_ENABLED = 255
+    Q_OPT_INDEX_FORMAT_PANDA_ENABLED = 255,
+
+    /*
+      Replicate opt_index_format_hippo_enabled.
+    */
+    Q_OPT_INDEX_FORMAT_HIPPO_ENABLED = 253,
+
+    /*
+      Replicate opt_index_format_spc_enabled.
+    */
+    Q_OPT_INDEX_FORMAT_SPC_ENABLED = 252
   };
   const char *query;
   const char *db;
@@ -666,6 +677,10 @@ class Query_event : public Binary_log_event {
   uint8_t opt_index_format_gpp_enabled;
 
   uint8_t opt_index_format_panda_enabled;
+
+  uint8_t opt_index_format_hippo_enabled;
+
+  uint8_t opt_index_format_spc_enabled;
 
   /**
     The constructor will be used while creating a Query_event, to be

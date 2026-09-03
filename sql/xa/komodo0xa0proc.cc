@@ -80,7 +80,7 @@ Proc *Xa_proc_find_by_xid::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_find_by_xid::evoke_cmd(THD *thd,
+Sql_cmd *Xa_proc_find_by_xid::invoke_cmd(THD *thd,
                                         mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this, false);
 }
@@ -137,6 +137,59 @@ static bool get_slot_ptr(const mem_root_deque<Item *> *list,
   *slot_ptr = (*list)[item_idx]->val_int();
   return false;
 }
+
+/**
+  Template class for nested XA command execution.
+  Creates a temporary LEX context for executing XA commands.
+
+  @tparam CmdType The command type (e.g., Sql_cmd_xa_prepare, Sql_cmd_xa_commit)
+  @tparam SqlCommand The SQL command enum value (e.g., SQLCOM_XA_PREPARE,
+  SQLCOM_XA_COMMIT)
+*/
+template <typename CmdType, enum_sql_command SqlCommand>
+class Nested_xa_lex {
+ public:
+  template <typename... Args>
+  Nested_xa_lex(THD *thd, Args &&...args) : m_thd(thd), m_saved_lex(thd->lex) {
+    thd->lex = new (thd->mem_root) st_lex_local;
+    lex_start(thd);
+
+    thd->lex->sql_command = SqlCommand;
+    thd->lex->m_sql_cmd =
+        new (thd->mem_root) CmdType(std::forward<Args>(args)...);
+  }
+
+  CmdType *get_cmd_executor() {
+    return dynamic_cast<CmdType *>(m_thd->lex->m_sql_cmd);
+  }
+
+  ~Nested_xa_lex() {
+    free_lex(m_thd->lex);
+    m_thd->lex = m_saved_lex;
+  }
+
+ private:
+  void free_lex(LEX *lex) {
+    lex_end(lex);
+    destroy(lex->result);
+    lex->destroy();
+    delete (st_lex_local *)lex;
+  }
+
+  THD *m_thd;
+  LEX *m_saved_lex;
+};
+
+// Type aliases for backward compatibility
+using Nested_xa_prepare_lex =
+    Nested_xa_lex<Sql_cmd_xa_prepare, SQLCOM_XA_PREPARE>;
+
+using Nested_ac_prepare_lex =
+    Nested_xa_lex<Sql_cmd_ac_prepare, SQLCOM_XA_PREPARE>;
+
+using Nested_xa_commit_lex = Nested_xa_lex<Sql_cmd_xa_commit, SQLCOM_XA_COMMIT>;
+
+using Nested_ac_commit_lex = Nested_xa_lex<Sql_cmd_ac_commit, SQLCOM_XA_COMMIT>;
 
 /**************************************/
 /* find_by_xid Related */
@@ -294,7 +347,7 @@ Proc *Xa_proc_find_by_xid_with_hint::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_find_by_xid_with_hint::evoke_cmd(
+Sql_cmd *Xa_proc_find_by_xid_with_hint::invoke_cmd(
     THD *thd, mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this, true);
 }
@@ -307,39 +360,7 @@ Proc *Xa_proc_prepare_with_trx_slot::instance() {
 /**************************************/
 /* prepare_with_trx_slot Related */
 /**************************************/
-class Nested_xa_prepare_lex {
- public:
-  Nested_xa_prepare_lex(THD *thd, XID *xid)
-      : m_thd(thd), m_saved_lex(thd->lex) {
-    thd->lex = new (thd->mem_root) st_lex_local;
-    lex_start(thd);
-
-    thd->lex->sql_command = SQLCOM_XA_PREPARE;
-    thd->lex->m_sql_cmd = new (thd->mem_root) Sql_cmd_xa_prepare(xid);
-  }
-
-  Sql_cmd_xa_prepare *get_cmd_executor() {
-    return dynamic_cast<Sql_cmd_xa_prepare *>(m_thd->lex->m_sql_cmd);
-  }
-
-  ~Nested_xa_prepare_lex() {
-    free_lex(m_thd->lex);
-    m_thd->lex = m_saved_lex;
-  }
-
- private:
-  void free_lex(LEX *lex) {
-    lex_end(lex);
-    destroy(lex->result);
-    lex->destroy();
-    delete (st_lex_local *)lex;
-  }
-
-  THD *m_thd;
-  LEX *m_saved_lex;
-};
-
-Sql_cmd *Xa_proc_prepare_with_trx_slot::evoke_cmd(
+Sql_cmd *Xa_proc_prepare_with_trx_slot::invoke_cmd(
     THD *thd, mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }
@@ -426,7 +447,7 @@ Proc *Xa_proc_send_heartbeat::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_send_heartbeat::evoke_cmd(THD *thd,
+Sql_cmd *Xa_proc_send_heartbeat::invoke_cmd(THD *thd,
                                            mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }
@@ -466,7 +487,35 @@ Proc *Xa_proc_advance_gcn_no_flush::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_advance_gcn_no_flush::evoke_cmd(
+Sql_cmd *Xa_proc_advance_gcn_no_flush::invoke_cmd(
+    THD *thd, mem_root_deque<Item *> *list) const {
+  return new (thd->mem_root) Sql_cmd_type(thd, list, this);
+}
+
+/**
+  dbms_xa.advance_retention_gcn_no_flush(...)
+*/
+bool Sql_cmd_xa_proc_advance_retention_gcn_no_flush::pc_execute(THD *) {
+  DBUG_ENTER("Sql_cmd_xa_proc_advance_retention_gcn_no_flush::pc_execute");
+  handlerton *ttse = innodb_hton;
+  gcn_t gcn;
+  if (parse_gcn_from_parameter_list(m_list, &gcn)) {
+    /** Not possible. */
+    DBUG_ABORT();
+    DBUG_RETURN(true);
+  }
+
+  ttse->ext.undo_retention_update_gcn(gcn);
+  DBUG_RETURN(false);
+}
+
+Proc *Xa_proc_advance_retention_gcn_no_flush::instance() {
+  static Proc *proc =
+      new Xa_proc_advance_retention_gcn_no_flush(key_memory_xa_proc);
+  return proc;
+}
+
+Sql_cmd *Xa_proc_advance_retention_gcn_no_flush::invoke_cmd(
     THD *thd, mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }
@@ -479,7 +528,7 @@ Proc *Xa_proc_ac_prepare::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_ac_prepare::evoke_cmd(THD *thd,
+Sql_cmd *Xa_proc_ac_prepare::invoke_cmd(THD *thd,
                                        mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }
@@ -490,8 +539,7 @@ bool Sql_cmd_xa_proc_ac_prepare::pc_execute(THD *thd) {
   branch_num_t n_local;
   gcn_t pre_commit_gcn;
   XID xid;
-  XID_STATE *xid_state =nullptr;
-  AC_prepare_policy *policy = nullptr;
+  XID_STATE *xid_state = nullptr;
 
   xid_state = thd->get_transaction()->xid_state();
   /** 0. Check retention for TXN (contains coordinator logs). */
@@ -538,20 +586,20 @@ bool Sql_cmd_xa_proc_ac_prepare::pc_execute(THD *thd) {
   }
 
   /** 4. Take AC_prepare_policy from pocket, and init it. */
-  policy =
-      thd->cpolicy_ctx.activate_ac_prepare(pre_commit_gcn, {n_global, n_local});
 
   /** 5. Do xa prepare. Will generate a new nested LEX to complete xa_prepare.
   Because Sql_cmd_xa_prepare::execute will depend on the state on LEX in
   some places. */
-  Nested_xa_prepare_lex nested_xa_prepare_lex(thd, &xid);
-  Sql_cmd_xa_prepare *cmd_executor = nested_xa_prepare_lex.get_cmd_executor();
+  xa_branch_t xa_branch(n_global, n_local);
+  Nested_ac_prepare_lex nested_ac_prepare_lex(thd, &xid, pre_commit_gcn,
+                                              &xa_branch);
+  Sql_cmd_ac_prepare *cmd_executor = nested_ac_prepare_lex.get_cmd_executor();
   cmd_executor->set_delay_ok();
   if (cmd_executor->execute(thd)) {
     DBUG_RETURN(true);
   }
 
-  m_pmmt = policy->clone_pmmt();
+  m_pmmt = cmd_executor->get_pmmt();
 
   DBUG_RETURN(false);
 }
@@ -596,42 +644,10 @@ Proc *Xa_proc_ac_commit::instance() {
   return proc;
 }
 
-Sql_cmd *Xa_proc_ac_commit::evoke_cmd(THD *thd,
+Sql_cmd *Xa_proc_ac_commit::invoke_cmd(THD *thd,
                                       mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }
-
-class Nested_xa_commit_lex {
- public:
-  Nested_xa_commit_lex(THD *thd, XID *xid)
-      : m_thd(thd), m_saved_lex(thd->lex) {
-    thd->lex = new (thd->mem_root) st_lex_local;
-    lex_start(thd);
-
-    thd->lex->sql_command = SQLCOM_XA_COMMIT;
-    thd->lex->m_sql_cmd = new (thd->mem_root) Sql_cmd_xa_commit(xid, XA_NONE);
-  }
-
-  Sql_cmd_xa_commit *get_cmd_executor() {
-    return dynamic_cast<Sql_cmd_xa_commit *>(m_thd->lex->m_sql_cmd);
-  }
-
-  ~Nested_xa_commit_lex() {
-    free_lex(m_thd->lex);
-    m_thd->lex = m_saved_lex;
-  }
-
- private:
-  void free_lex(LEX *lex) {
-    lex_end(lex);
-    destroy(lex->result);
-    lex->destroy();
-    delete (st_lex_local *)lex;
-  }
-
-  THD *m_thd;
-  LEX *m_saved_lex;
-};
 
 bool Sql_cmd_xa_proc_ac_commit::get_master_parms(char server_uuid[],
                                                  xa_addr_t *addr) {
@@ -703,14 +719,11 @@ bool Sql_cmd_xa_proc_ac_commit::pc_execute(THD *thd) {
     DBUG_RETURN(true);
   }
 
-  /** 2. Take AC_commit_policy from pocket, and init it. */
-  thd->cpolicy_ctx.activate_ac_commit(hlc_gcn, addr);
-
-  /** 3. Do XA COMMIT. Will generate a new nested LEX to complete xa_commit.
+  /** 2. Do XA COMMIT. Will generate a new nested LEX to complete xa_commit.
   Because Sql_cmd_xa_commit::execute will depend on the state on LEX in
   some places. */
-  Nested_xa_commit_lex nested_xa_commit_lex(thd, &xid);
-  Sql_cmd_xa_commit *cmd_executor = nested_xa_commit_lex.get_cmd_executor();
+  Nested_ac_commit_lex nested_ac_commit_lex(thd, &xid, XA_NONE, hlc_gcn, &addr);
+  Sql_cmd_ac_commit *cmd_executor = nested_ac_commit_lex.get_cmd_executor();
   cmd_executor->set_delay_ok();
   if (cmd_executor->execute(thd)) {
     DBUG_RETURN(true);

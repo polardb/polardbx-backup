@@ -58,6 +58,19 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #ifndef _consensus_log_event_h
 #define _consensus_log_event_h
+
+enum Consensus_log_event_flag {
+  FLAG_GU1 = 1,
+  FLAG_GU2 = 1 << 1, /* FLAG_GU2 = 3 - FLAG_GU1 */
+  FLAG_LARGE_TRX = 1 << 2,
+  FLAG_LARGE_TRX_END = 1 << 3,
+  FLAG_CONFIG_CHANGE = 1 << 4,
+  FLAG_BLOB = 1 << 5,
+  FLAG_BLOB_END = 1 << 6,
+  FLAG_BLOB_START = 1 << 7 /* we should mark the start for SDK */
+};
+
+
 /*****************************************************************************
 
 Consensus Log Event class

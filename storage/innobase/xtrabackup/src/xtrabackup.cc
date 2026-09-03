@@ -45,8 +45,11 @@ Place, Suite 330, Boston, MA 02111-1307 USA
 #include <mysql_com.h>
 #include <mysql_version.h>
 #include <mysqld.h>
+#include "lizard0page0dict.h"
 #include "log0files_io.h"
 #include "log0types.h"
+#include "page0cur.h"
+#include "rem0rec.h"
 #include "row0quiesce.h"
 
 #include <fcntl.h>
@@ -198,6 +201,11 @@ char *xtrabackup_incremental_dir = NULL; /* for --prepare */
 char xtrabackup_real_incremental_basedir[FN_REFLEN];
 char xtrabackup_real_extra_lsndir[FN_REFLEN];
 char xtrabackup_real_incremental_dir[FN_REFLEN];
+
+/* server_id for incremental backup validation */
+uint32_t backup_server_id = 0;           /* server_id of current MySQL instance */
+uint32_t incremental_server_id = 0;      /* server_id from incremental backup set */
+uint32_t xtrabackup_incremental_server_id = 0;  /* --incremental-server-id parameter value */
 
 lsn_t xtrabackup_archived_to_lsn = 0; /* for --archived-to-lsn */
 
@@ -381,10 +389,11 @@ it every INNOBASE_WAKE_INTERVAL'th step. */
 #define INNOBASE_WAKE_INTERVAL 32
 ulong innobase_active_counter = 0;
 
-static char *xtrabackup_debug_sync = NULL;
+char *xtrabackup_debug_sync = NULL;
 static const char *dbug_setting = nullptr;
 
 bool xtrabackup_incremental_force_scan = false;
+bool xtrabackup_incremental_allow_scan = false;
 
 /* The flushed lsn which is read from data files */
 lsn_t min_flushed_lsn = 0;
@@ -435,6 +444,7 @@ extern "C" void handle_fatal_signal(int sig);
 bool opt_galera_info = false;
 bool opt_slave_info = false;
 bool opt_page_tracking = false;
+uint opt_page_tracking_wait_lsn_timeout = 0;
 bool opt_no_lock = false;
 bool opt_safe_slave_backup = false;
 bool opt_rsync = false;
@@ -444,6 +454,7 @@ bool opt_noversioncheck = false;
 #endif
 bool opt_no_server_version_check = false;
 bool opt_no_backup_locks = false;
+bool opt_lock_ftrunc = true;
 bool opt_decompress = false;
 bool opt_remove_original = false;
 bool opt_tables_compatibility_check = true;
@@ -490,6 +501,8 @@ bool opt_lock_ddl_per_table = false;
 uint opt_lock_ddl_timeout = 0;
 uint opt_backup_lock_timeout = 0;
 uint opt_backup_lock_retry_count = 0;
+uint opt_ftrunc_lock_timeout = 0;
+uint opt_ftrunc_lock_retry_count = 0;
 
 bool opt_polarx_safe_scan_fs = true;
 static bool polarx_locked_for_safe_scan_fs = false;
@@ -634,6 +647,7 @@ enum options_xtrabackup {
   OPT_XTRA_INCREMENTAL_BASEDIR,
   OPT_XTRA_EXTRA_LSNDIR,
   OPT_XTRA_INCREMENTAL_DIR,
+  OPT_XTRA_INCREMENTAL_SERVER_ID,
   OPT_XTRA_ARCHIVED_TO_LSN,
   OPT_XTRA_TABLES,
   OPT_XTRA_TABLES_FILE,
@@ -708,6 +722,7 @@ enum options_xtrabackup {
   OPT_INNODB_UNDO_TABLESPACES,
   OPT_INNODB_LOG_CHECKSUMS,
   OPT_XTRA_INCREMENTAL_FORCE_SCAN,
+  OPT_XTRA_INCREMENTAL_ALLOW_SCAN,
   OPT_DEFAULTS_GROUP,
   OPT_OPEN_FILES_LIMIT,
   OPT_CLOSE_FILES,
@@ -790,7 +805,12 @@ enum options_xtrabackup {
   OPT_XTRA_READ_BUFFER_SIZE,
   OPT_SKIP_FLUSH_BINARY_LOGS,
   OPT_RDS_DISABLE_ESTIMATE_MEMORY,
-  OPT_RDS_ENCRYPT_ALGORITHM
+  OPT_RDS_ENCRYPT_ALGORITHM,
+  OPT_LOCK_FTRUNC,
+  OPT_FTRUNC_LOCK_TIMEOUT,
+  OPT_FTRUNC_LOCK_RETRY,
+  OPT_PAGE_TRACKING_WAIT_LSN_TIMEOUT,
+  OPT_INNODB_VERIFY_ENC_CHECKSUM,
 };
 
 struct my_option xb_client_options[] = {
@@ -877,6 +897,12 @@ struct my_option xb_client_options[] = {
      "directory.",
      (G_PTR *)&xtrabackup_incremental_dir, (G_PTR *)&xtrabackup_incremental_dir,
      0, GET_STR, REQUIRED_ARG, 0, 0, 0, 0, 0, 0},
+    {"incremental-server-id", OPT_XTRA_INCREMENTAL_SERVER_ID,
+     "Server ID to validate against during incremental backup. "
+     "XtraBackup will check that the current MySQL instance's server_id "
+     "matches this value.",
+     (G_PTR *)&xtrabackup_incremental_server_id, (G_PTR *)&xtrabackup_incremental_server_id,
+     0, GET_UINT, REQUIRED_ARG, 0, 0, UINT_MAX32, 0, 0, 0},
     {"to-archived-lsn", OPT_XTRA_ARCHIVED_TO_LSN,
      "Don't apply archived logs with bigger log sequence number.",
      (G_PTR *)&xtrabackup_archived_to_lsn, (G_PTR *)&xtrabackup_archived_to_lsn,
@@ -993,6 +1019,13 @@ struct my_option xb_client_options[] = {
      (G_PTR *)&xtrabackup_incremental_force_scan, 0, GET_BOOL, NO_ARG, 0, 0, 0,
      0, 0, 0},
 
+    {"incremental-allow-scan", OPT_XTRA_INCREMENTAL_ALLOW_SCAN,
+     "Allow fallback to full scan when page tracking is unavailable for "
+     "incremental backup.",
+     (G_PTR *)&xtrabackup_incremental_allow_scan,
+     (G_PTR *)&xtrabackup_incremental_allow_scan, 0, GET_BOOL, NO_ARG, 0, 0, 0,
+     0, 0, 0},
+
     {"close_files", OPT_CLOSE_FILES,
      "do not keep files opened. Use at your own "
      "risk.",
@@ -1045,6 +1078,15 @@ struct my_option xb_client_options[] = {
      "since the last backup.",
      (uchar *)&opt_page_tracking, (uchar *)&opt_page_tracking, 0, GET_BOOL,
      NO_ARG, 0, 0, 0, 0, 0, 0},
+
+    {"page-tracking-wait-lsn-timeout", OPT_PAGE_TRACKING_WAIT_LSN_TIMEOUT,
+     "With --page-tracking, when the backup is finished, "
+     "xtrabackup will wait until we have checkpoint LSN greater than "
+     "the page tracking start LSN. We can set a maximum waiting time in seconds"
+     "through the --page-tracking-wait-lsn-timeout option.",
+     &opt_page_tracking_wait_lsn_timeout,
+     &opt_page_tracking_wait_lsn_timeout,
+     0, GET_UINT, REQUIRED_ARG, 0, 0, 0, 0, 0, 0},
 
     {"no-lock", OPT_NO_LOCK,
      "Use this option to disable lock-ddl and table lock "
@@ -1417,6 +1459,26 @@ struct my_option xb_client_options[] = {
      (uchar *)&opt_skip_flush_binary_logs, (uchar *)&opt_skip_flush_binary_logs,
      0, GET_BOOL, NO_ARG, 0, 0, 0, 0, 0, 0},
 
+    {"lock-ftrunc", OPT_LOCK_FTRUNC,
+     "This option controls if "
+     "ftrunc lock should be used. The option has no effect "
+     "when ftrunc lock is "
+     "not supported by the server. This option is enabled by default, "
+     "disable with --lock-ftrunc=0.",
+     (uchar *)&opt_lock_ftrunc, (uchar *)&opt_lock_ftrunc, 0, GET_BOOL,
+     NO_ARG, 1, 0, 0, 0, 0, 0},
+
+    {"ftrunc-lock-timeout", OPT_FTRUNC_LOCK_TIMEOUT,
+     "Timeout in seconds for attempts to acquire ftrunc lock.",
+     (uchar *)&opt_ftrunc_lock_timeout, (uchar *)&opt_ftrunc_lock_timeout, 0,
+     GET_UINT, REQUIRED_ARG, 60, 1, 31536000, 0, 1, 0},
+
+    {"ftrunc-lock-retry-count", OPT_FTRUNC_LOCK_RETRY,
+     "Number of attempts to acquire ftrunc lock.",
+     (uchar *)&opt_ftrunc_lock_retry_count,
+     (uchar *)&opt_ftrunc_lock_retry_count, 0, GET_UINT, REQUIRED_ARG, 60, 0,
+     UINT_MAX, 0, 1, 0},
+
     {0, 0, 0, 0, 0, 0, GET_NO_ARG, NO_ARG, 0, 0, 0, 0, 0, 0}};
 
 uint xb_client_options_count = array_elements(xb_client_options);
@@ -1660,6 +1722,11 @@ Disable with --skip-innodb-checksums.",
      "Page data encrypt algorithm: sm4, aes_256_cbc.", &encrypt_algorithm,
      &encrypt_algorithm, &innodb_encrypt_algorithm_typelib, GET_ENUM,
      REQUIRED_ARG, AES_256_CBC, 0, 0, 0, 0, 0},
+
+    {"innodb_verify_enc_checksum", OPT_INNODB_VERIFY_ENC_CHECKSUM,
+     "Enable encrypted-page checksum verification before decrypt.",
+     &srv_verify_enc_checksum, &srv_verify_enc_checksum, 0, GET_BOOL, NO_ARG,
+     false, 0, 0, 0, 0, 0},
 
     {0, 0, 0, 0, 0, 0, GET_NO_ARG, NO_ARG, 0, 0, 0, 0, 0, 0}};
 
@@ -2203,6 +2270,14 @@ static bool innodb_init_param(void) {
 
   srv_adaptive_flushing = false;
   /* --------------------------------------------------*/
+#ifndef _WIN32
+  srv_unix_file_flush_method =
+      static_cast<srv_unix_flush_t>(innodb_flush_method);
+  ut_ad(innodb_flush_method <= SRV_UNIX_O_DIRECT_NO_FSYNC);
+#else
+  srv_win_file_flush_method = static_cast<srv_win_flush_t>(innodb_flush_method);
+  ut_ad(innodb_flush_method <= SRV_WIN_IO_NORMAL);
+#endif
 
   srv_log_n_files = (ulint)innobase_log_files_in_group;
   srv_log_file_size = (ulint)innobase_log_file_size;
@@ -2408,45 +2483,48 @@ static dberr_t get_id_from_dd_scan(const std::string &name, uint64 *id,
   if (dd_schema_map.size() == 0 && dd_table_map.size() == 0) {
     dict_table_t *sys_tables = nullptr;
     btr_pcur_t pcur;
-    const rec_t *rec = nullptr;
+    const Slice *slc;
     mtr_t mtr;
     MDL_ticket *mdl = nullptr;
-    mem_heap_t *heap = mem_heap_create(1000, UT_LOCATION_HERE);
+    // mem_heap_t *heap = mem_heap_create(1000, UT_LOCATION_HERE);
+    Slice_ctx sctx(1000);
     mutex_enter(&(dict_sys->mutex));
 
     mtr_start(&mtr);
-    rec = dd_startscan_system(thd, &mdl, &pcur, &mtr, "mysql/schemata",
+    slc = dd_startscan_system(thd, &sctx, &mdl, &pcur, &mtr, "mysql/schemata",
                               &sys_tables);
-    while (rec) {
+    while (slc) {
       uint64 rec_schema_id;
       std::string rec_name;
 
-      dd_process_schema_rec(heap, rec, sys_tables, &mtr, &rec_name,
-                            &rec_schema_id);
+      dd_process_schema_rec(slc, sys_tables, &mtr, &rec_name, &rec_schema_id);
       dd_schema_map.insert(std::make_pair(rec_name, rec_schema_id));
-      mem_heap_empty(heap);
+      // mem_heap_empty(heap);
+      sctx.reset_slice();
 
       mtr_start(&mtr);
-      rec = (rec_t *)dd_getnext_system_rec(&pcur, &mtr);
+      slc = dd_getnext_system_rec(&sctx, &pcur, &mtr);
     }
 
     mtr_commit(&mtr);
     dd_table_close(sys_tables, thd, &mdl, true);
-    mem_heap_empty(heap);
+    // mem_heap_empty(heap);
+    sctx.reset_slice();
 
     mtr_start(&mtr);
 
-    rec = dd_startscan_system(thd, &mdl, &pcur, &mtr, "mysql/tables",
+    slc = dd_startscan_system(thd, &sctx, &mdl, &pcur, &mtr, "mysql/tables",
                               &sys_tables);
 
-    while (rec) {
+    while (slc) {
       uint64 rec_schema_id;
       std::string rec_name;
       uint64 rec_id;
 
-      dd_process_dd_tables_rec(heap, rec, sys_tables, &mtr, &rec_schema_id,
-                               &rec_name, &rec_id);
-      mem_heap_empty(heap);
+      dd_process_dd_tables_rec(slc, sys_tables, &mtr, &rec_schema_id, &rec_name,
+                               &rec_id);
+      // mem_heap_empty(heap);
+      sctx.reset_slice();
 
       auto rec_table_id = std::make_pair(rec_schema_id, rec_name);
 
@@ -2454,12 +2532,12 @@ static dberr_t get_id_from_dd_scan(const std::string &name, uint64 *id,
           std::make_pair(std::make_pair(rec_schema_id, rec_name), rec_id));
 
       mtr_start(&mtr);
-      rec = (rec_t *)dd_getnext_system_rec(&pcur, &mtr);
+      slc = dd_getnext_system_rec(&sctx, &pcur, &mtr);
     }
 
     mtr_commit(&mtr);
     dd_table_close(sys_tables, thd, &mdl, true);
-    mem_heap_free(heap);
+    // mem_heap_free(heap);
 
     mutex_exit(&(dict_sys->mutex));
   }
@@ -2756,6 +2834,23 @@ static bool innodb_init(bool init_dd, bool for_apply_log) {
       xb::error() << "Failed to load table using tablespace SDI ";
       goto error;
     }
+
+    /* In xtrabackup prepare, if any encrypted tablespace cannot be decrypted,
+    we must fail immediately. Otherwise, undo rollback for uncommitted
+    transactions on these tables would be skipped silently, leading to
+    data inconsistency. */
+    if (!invalid_encrypted_tablespace_ids.empty()) {
+      xb::error() << "Failed to decrypt "
+                  << invalid_encrypted_tablespace_ids.size()
+                  << " encrypted tablespace(s). Missing kms_agent or invalid"
+                  << " keyring configuration. Operation aborted to prevent"
+                  << " data inconsistency.";
+      for (auto space_id : invalid_encrypted_tablespace_ids) {
+        xb::error() << "  - Space ID: " << space_id;
+      }
+      goto error;
+    }
+
     if (dict_sys->dynamic_metadata == nullptr)
       dict_sys->dynamic_metadata =
           dd_table_open_on_name(NULL, NULL, "mysql/innodb_dynamic_metadata",
@@ -2903,6 +2998,30 @@ end:
   fclose(fp);
 
   return (r);
+}
+
+/***********************************************************************
+Read server_id from xtrabackup_info file.
+@param[in] dir    directory containing xtrabackup_info
+@return server_id value, or 0 if not found or error */
+static uint32_t read_server_id_from_info(const char *dir) {
+  char filepath[FN_REFLEN];
+  sprintf(filepath, "%s/%s", dir, XTRABACKUP_INFO);
+  FILE *fp = fopen(filepath, "r");
+  if (!fp) {
+    xb::warn() << "Cannot open " << filepath << " to read server_id";
+    return 0;
+  }
+  uint32_t server_id = 0;
+  char line[256];
+  while (fgets(line, sizeof(line), fp)) {
+    if (sscanf(line, "server_id = %u", &server_id) == 1) break;
+  }
+  fclose(fp);
+  if (server_id == 0) {
+    xb::warn() << "server_id not found in " << filepath;
+  }
+  return server_id;
 }
 
 /***********************************************************************
@@ -4568,8 +4687,13 @@ void xtrabackup_backup_func(void) {
 
     if (changed_page_tracking) {
       xb::info() << "Using pagetracking feature for incremental backup";
-    } else {
+    } else if (xtrabackup_incremental_allow_scan) {
       xb::info() << "using the full scan for incremental backup";
+    } else {
+      xb::error() << "Page tracking is unavailable for incremental backup. "
+                     "Cannot fallback to full scan because "
+                     "--incremental-allow-scan is not specified.";
+      exit(EXIT_FAILURE);
     }
   }
 
@@ -4578,6 +4702,11 @@ void xtrabackup_backup_func(void) {
   if (xtrabackup_parallel > 1) {
     xb::info() << "Starting " << xtrabackup_parallel
                << " threads for parallel data files transfer";
+  }
+
+  /* Acquire ftrunc lock before copying data files */
+  if (acquire_ftrunc_lock(mysql_connection)) {
+    exit(EXIT_FAILURE);
   }
 
   auto it = datafiles_iter_new(xb_dd_space);
@@ -4622,6 +4751,9 @@ void xtrabackup_backup_func(void) {
   mutex_free(&count_mutex);
   ut::free(data_threads);
   datafiles_iter_free(it);
+
+  /* Release ftrunc lock after data files copying completed */
+  release_ftrunc_lock(mysql_connection);
 
   if (data_copying_error) {
     exit(EXIT_FAILURE);
@@ -4771,25 +4903,27 @@ static bool xtrabackup_stats_level(dict_index_t *index, ulint level) {
   ulint space;
   page_t *page;
 
-  rec_t *node_ptr;
+  reg_t node_ptr;
 
   ulint right_page_no;
 
   page_cur_t cursor;
 
   mtr_t mtr;
-  mem_heap_t *heap = mem_heap_create(256, UT_LOCATION_HERE);
+  // mem_heap_t *heap = mem_heap_create(256, UT_LOCATION_HERE);
 
-  ulint *offsets = NULL;
+  // ulint *offsets = NULL;
+  Slice_ctx sctx(256);
+  Slice *slc;
 
   ulonglong n_pages, n_pages_extern;
-  ulonglong sum_data, sum_data_extern;
+  ulonglong sum_data, sum_dict, sum_data_extern;
   ulonglong n_recs;
   buf_block_t *block;
   page_size_t page_size(0, 0, false);
   bool found;
 
-  n_pages = sum_data = n_recs = 0;
+  n_pages = sum_data = sum_dict = n_recs = 0;
   n_pages_extern = sum_data_extern = 0;
 
   if (level == 0)
@@ -4816,33 +4950,38 @@ static bool xtrabackup_stats_level(dict_index_t *index, ulint level) {
     page_cur_set_before_first(block, &cursor);
     page_cur_move_to_next(&cursor);
 
-    node_ptr = page_cur_get_rec(&cursor);
-    offsets = rec_get_offsets(node_ptr, index, offsets, ULINT_UNDEFINED,
-                              UT_LOCATION_HERE, &heap);
-    block = btr_node_ptr_get_child(node_ptr, index, offsets, &mtr);
+    node_ptr = page_cur_get_reg(&cursor);
+    // offsets = rec_get_offsets(node_ptr, index, offsets, ULINT_UNDEFINED,
+    //                           UT_LOCATION_HERE, &heap);
+    slc = sctx.get_offsets(node_ptr, index, ULINT_UNDEFINED);
+    block = btr_node_ptr_get_child(slc, index, &mtr);
     page = buf_block_get_frame(block);
   }
 
 loop:
-  mem_heap_empty(heap);
-  offsets = NULL;
+  // mem_heap_empty(heap);
+  // offsets = NULL;
+  slc = sctx.reset_slice();
   mtr_x_lock(&(index->lock), &mtr, UT_LOCATION_HERE);
 
   right_page_no = btr_page_get_next(page, &mtr);
 
   n_pages++;
-  sum_data += page_get_data_size(page);
+  sum_data += page_get_total_data_size(page);
+  sum_dict += page_dict_get_size(page);
   n_recs += page_get_n_recs(page);
 
   if (level == 0) {
     page_cur_t cur;
     ulint n_fields;
     ulint i;
-    mem_heap_t *local_heap = NULL;
-    ulint offsets_[REC_OFFS_NORMAL_SIZE];
-    ulint *local_offsets = offsets_;
+    // mem_heap_t *local_heap = NULL;
+    // ulint offsets_[REC_OFFS_NORMAL_SIZE];
+    // ulint *local_offsets = offsets_;
+    Slice_ctx local_sctx;
+    Slice *local_slc;
 
-    *offsets_ = (sizeof offsets_) / sizeof *offsets_;
+    // *offsets_ = (sizeof offsets_) / sizeof *offsets_;
 
     page_cur_set_before_first(block, &cur);
     page_cur_move_to_next(&cur);
@@ -4852,13 +4991,15 @@ loop:
         break;
       }
 
-      local_offsets =
-          rec_get_offsets(cur.rec, index, local_offsets, ULINT_UNDEFINED,
-                          UT_LOCATION_HERE, &local_heap);
-      n_fields = rec_offs_n_fields(local_offsets);
+      // local_offsets =
+      //     rec_get_offsets(cur.rec, index, local_offsets, ULINT_UNDEFINED,
+      //                     UT_LOCATION_HERE, &local_heap);
+      local_slc = local_sctx.get_offsets(page_cur_get_creg(&cur), index,
+                                         ULINT_UNDEFINED);
+      n_fields = rec_offs_n_fields(local_slc->offsets());
 
       for (i = 0; i < n_fields; i++) {
-        if (rec_offs_nth_extern(nullptr, local_offsets, i)) {
+        if (rec_offs_nth_extern(nullptr, local_slc->offsets(), i)) {
           page_t *local_page;
           ulint space_id;
           ulint page_no;
@@ -4870,9 +5011,11 @@ loop:
           byte *data;
           buf_block_t *local_block;
 
-          data =
+          // data =
 
-              rec_get_nth_field(nullptr, cur.rec, local_offsets, i, &local_len);
+          //     rec_get_nth_field(nullptr, cur.rec, local_offsets, i,
+          //     &local_len);
+          data = local_slc->get_nth_field(nullptr, i, &local_len);
 
           ut_a(local_len >= BTR_EXTERN_FIELD_REF_SIZE);
           local_len -= BTR_EXTERN_FIELD_REF_SIZE;
@@ -4934,12 +5077,15 @@ loop:
     page = buf_block_get_frame(block);
     goto loop;
   }
-  mem_heap_free(heap);
+  // mem_heap_free(heap);
 
   if (level == 0) fprintf(stdout, "recs=%llu, ", n_recs);
 
-  fprintf(stdout, "pages=%llu, data=%llu bytes, data/pages=%lld%%", n_pages,
-          sum_data, ((sum_data * 100) / page_size.physical()) / n_pages);
+  fprintf(
+      stdout,
+      "pages=%llu, data=%llu bytes, dict=%llu bytes, (data+dict)/pages=%lld%%",
+      n_pages, sum_data, sum_dict,
+      (((sum_data + sum_dict) * 100) / page_size.physical()) / n_pages);
 
   if (level == 0 && n_pages_extern) {
     putc('\n', stdout);
@@ -5110,58 +5256,62 @@ static void xtrabackup_stats_func(int argc, char **argv) {
     dict_table_t *sys_tables = nullptr;
     dict_table_t *table = nullptr;
     btr_pcur_t pcur;
-    const rec_t *rec = nullptr;
+    const Slice *slc;
     mtr_t mtr;
     MDL_ticket *mdl = nullptr;
-    mem_heap_t *heap = mem_heap_create(1000, UT_LOCATION_HERE);
+    // mem_heap_t *heap = mem_heap_create(1000, UT_LOCATION_HERE);
+    Slice_ctx sctx(1000);
 
     mutex_enter(&(dict_sys->mutex));
 
     mtr_start(&mtr);
 
-    rec = dd_startscan_system(thd, &mdl, &pcur, &mtr, "mysql/tables",
+    slc = dd_startscan_system(thd, &sctx, &mdl, &pcur, &mtr, "mysql/tables",
                               &sys_tables);
 
-    while (rec) {
+    while (slc) {
       MDL_ticket *mdl_on_tab = nullptr;
-      dd_process_dd_tables_rec_and_mtr_commit(heap, rec, &table, sys_tables,
+      dd_process_dd_tables_rec_and_mtr_commit(slc, &table, sys_tables,
                                               &mdl_on_tab, &mtr);
 
       stat_with_rec(table, thd, mdl_on_tab);
 
-      mem_heap_empty(heap);
+      // mem_heap_empty(heap);
+      sctx.reset_slice();
 
       mtr_start(&mtr);
 
-      rec = (rec_t *)dd_getnext_system_rec(&pcur, &mtr);
+      slc = dd_getnext_system_rec(&sctx, &pcur, &mtr);
     }
 
     mtr_commit(&mtr);
     dd_table_close(sys_tables, thd, &mdl, true);
-    mem_heap_empty(heap);
+    // mem_heap_empty(heap);
+    sctx.reset_slice();
 
     mtr_start(&mtr);
 
-    rec = dd_startscan_system(thd, &mdl, &pcur, &mtr, "mysql/table_partitions",
-                              &sys_tables);
+    slc = dd_startscan_system(thd, &sctx, &mdl, &pcur, &mtr,
+                              "mysql/table_partitions", &sys_tables);
 
-    while (rec) {
+    while (slc) {
       MDL_ticket *mdl_on_tab = nullptr;
-      dd_process_dd_partitions_rec_and_mtr_commit(heap, rec, &table, sys_tables,
+      dd_process_dd_partitions_rec_and_mtr_commit(slc, &table, sys_tables,
                                                   &mdl_on_tab, &mtr);
 
       stat_with_rec(table, thd, mdl_on_tab);
 
-      mem_heap_empty(heap);
+      // mem_heap_empty(heap);
+      sctx.reset_slice();
 
       mtr_start(&mtr);
 
-      rec = (rec_t *)dd_getnext_system_rec(&pcur, &mtr);
+      slc = dd_getnext_system_rec(&sctx, &pcur, &mtr);
     }
 
     mtr_commit(&mtr);
     dd_table_close(sys_tables, thd, &mdl, true);
-    mem_heap_free(heap);
+    // mem_heap_free(heap);
 
     mutex_exit(&(dict_sys->mutex));
 
@@ -6442,6 +6592,8 @@ static bool xb_export_cfg_write_index_fields(
                                this index */
     FILE *file)                /*!< in: file to write to */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   /* This row will store prefix_len, fixed_len,
   and in IB_EXPORT_CFG_VERSION_V4, is_ascending */
   byte row[sizeof(uint32_t) * 3];
@@ -6496,9 +6648,20 @@ static bool xb_export_cfg_write_index_fields(
                                index */
     FILE *file)                /*!< in: file to write to */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   bool ret;
   byte *ptr;
-  byte row[sizeof(space_index_t) + sizeof(uint32_t) * 8];
+  byte row[sizeof(space_index_t) + sizeof(uint32_t) * 8 +
+           IB_EXPORT_CFG_INDEX_PAGE_TYPE_LENGTH +
+           IB_EXPORT_CFG_INDEX_PD_CAPACITY_LENGTH];
+  // size_t row_size = sizeof(space_index_t) + sizeof(uint32_t) * 8;
+  // if (cfg_version >= IB_EXPORT_CFG_VERSION_V8) {
+  //   row_size += IB_EXPORT_CFG_INDEX_PAGE_TYPE_LENGTH;
+  // }
+  // if (cfg_version >= IB_EXPORT_CFG_VERSION_V9) {
+  //   row_size += IB_EXPORT_CFG_INDEX_PD_CAPACITY_LENGTH;
+  // }
 
   ptr = row;
 
@@ -6514,6 +6677,18 @@ static bool xb_export_cfg_write_index_fields(
 
   mach_write_to_4(ptr, index->type);
   ptr += sizeof(uint32_t);
+
+  // if (cfg_version >= IB_EXPORT_CFG_VERSION_V8) {
+  //   /** The v8 .cfg has metadata of index page type. */
+  //   mach_write_to_2(ptr, index->page_type());
+  //   ptr += sizeof(uint16_t);
+  // }
+
+  // if (cfg_version >= IB_EXPORT_CFG_VERSION_V9) {
+  //   /** The v9 .cfg has metadata of index page dict capacity for SPC. */
+  //   mach_write_to_2(ptr, index->pd_capacity);
+  //   ptr += sizeof(uint16_t);
+  // }
 
   mach_write_to_4(ptr, index->trx_id_offset);
   ptr += sizeof(uint32_t);
@@ -6560,6 +6735,8 @@ static bool xb_export_cfg_write_index_fields(
                                this table */
     FILE *file)                /*!< in: file to write to */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   byte row[sizeof(uint32_t)];
 
   /* Write the number of indexes in the table. */
@@ -6610,6 +6787,8 @@ static bool xb_export_cfg_write_index_fields(
                                this table */
     FILE *file)                /*!< in: file to write to */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   dict_col_t *col;
   byte row[sizeof(uint32_t) * 7];
 
@@ -6798,6 +6977,8 @@ static bool xb_export_cfg_write_index_fields(
                                this table */
     FILE *file)                /*!< in: file to write to */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   byte value[sizeof(uint32_t)];
 
   /* Write the meta-data version number. */
@@ -6944,6 +7125,8 @@ static bool xb_export_cfg_write(
     const fil_node_t *node, const dict_table_t *table) /*!< in: write the meta
                                                        data for this table */
 {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   char file_path[FN_REFLEN];
   FILE *file;
   bool success;
@@ -6983,6 +7166,8 @@ static bool xb_export_cfg_write(
 @return DB_SUCCESS or error code. */
 [[nodiscard]] static dberr_t xb_export_write_transfer_key(
     const dict_table_t *table, FILE *file) {
+  /* TODO: export is temporarily disabled, should not reach here. */
+  ut_error;
   byte key_size[sizeof(uint32_t)];
   byte row[Encryption::KEY_LEN * 3];
   byte *ptr = row;
@@ -7681,6 +7866,25 @@ bool xb_init() {
                   << "use page tracking";
       return (false);
     }
+      
+    /* Get server_id for backup validation */
+    if (!get_mysql_server_id(&backup_server_id)) {
+      return (false);
+    }
+    xb::info() << "Source MySQL server_id: " << backup_server_id;
+    
+    /* Validate server_id for incremental backup */
+    if (xtrabackup_incremental && xtrabackup_incremental_server_id != 0) {
+      if (backup_server_id != xtrabackup_incremental_server_id) {
+        xb::error() << "Server ID mismatch! "
+                    << "Expected: " << xtrabackup_incremental_server_id
+                    << ", Current MySQL: " << backup_server_id;
+        xb::error() << "Current MySQL instance does not match the expected "
+                       "database for incremental backup";
+        return (false);
+      }
+      xb::info() << "Server ID validation passed: " << backup_server_id;
+    }
 
     if (opt_lock_ddl_per_table) {
       xb::warn() << "Option --lock-ddl-per-table is deprecated. Please use "
@@ -7703,8 +7907,7 @@ bool xb_init() {
     if (opt_lock_ddl) {
       if (!lock_tables_for_backup(mysql_connection, opt_lock_ddl_timeout, 0))
         return (false);
-    } else if (opt_polarx_safe_scan_fs && !xtrabackup_incremental) {
-      /** Don't know how to handle incremental backup, so skip it. */
+    } else if (opt_polarx_safe_scan_fs) {
       xb::info(ER_LIZARD) << "Try to acquire BACKUP LOCK for safe file system scan...";
       if (!lock_tables_for_backup(mysql_connection, 3, 1200)) {
         xb::error(ER_LIZARD) << "Cannot get BACKUP INSTANCE lock, so file "
@@ -8338,6 +8541,24 @@ int main(int argc, char **argv) {
     incremental_redo_memory = redo_memory;
     incremental_redo_frames = redo_frames;
 
+    /* Read and validate server_id for incremental restore */
+    backup_server_id = read_server_id_from_info(xtrabackup_target_dir);
+    incremental_server_id = read_server_id_from_info(xtrabackup_incremental_dir);
+
+    if (backup_server_id != 0 && incremental_server_id != 0) {
+      if (backup_server_id != incremental_server_id) {
+        xb::error() << "Server ID mismatch! Base: " << backup_server_id
+                    << ", Incremental: " << incremental_server_id;
+        xb::error() << "Backup sets are from different MySQL instances";
+        exit(EXIT_FAILURE);
+      }
+      xb::info() << "Server ID validation passed: " << backup_server_id;
+    } else {
+      xb::warn() << "Backup set missing server_id, skipping validation"
+                 << ", backup_server_id: " << backup_server_id
+                 << ", incremental_server_id: " << incremental_server_id;
+    }
+
   } else if (opt_incremental_history_name) {
     xtrabackup_incremental = opt_incremental_history_name;
   } else if (opt_incremental_history_uuid) {
@@ -8360,6 +8581,11 @@ int main(int argc, char **argv) {
   if (xtrabackup_incremental) {
     xb::info() << "incremental backup from " << incremental_lsn
                << " is enabled.";
+  }
+
+  if (xtrabackup_export) {
+    xb::error() << "--export is temporarily not supported in this build.";
+    exit(EXIT_FAILURE);
   }
 
   if (xtrabackup_export && innobase_file_per_table == false) {

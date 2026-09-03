@@ -28,7 +28,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
   komodo undo procedure.
 
-  Created 2024-07-24 by komodo 
+  Created 2024-07-24 by komodo
  *******************************************************/
 
 #ifndef komodo0undo0proc_h
@@ -108,7 +108,7 @@ class Proc_trunc_status : public Proc {
 
   static Proc *instance();
 
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual const std::string str() const override {
@@ -153,7 +153,12 @@ class Proc_purge_status : public Proc {
     COLUMN_ERASED_SCN = 6,
     COLUMN_ERASED_US = 7,
     COLUMN_ERASED_GCN = 8,
-    COLUMN_LAST = 9
+    COLUMN_CYCLED_SCN = 9,
+    COLUMN_CYCLED_US = 10,
+    COLUMN_CYCLED_GCN = 11,
+    COLUMN_TXN_HISTORY_LENGTH = 12,
+    COLUMN_RETENTION_GCN = 13,
+    COLUMN_LAST = 14
   };
 
  public:
@@ -169,7 +174,12 @@ class Proc_purge_status : public Proc {
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("PURGED_GCN"), 0},
         {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_SCN"), 0},
         {MYSQL_TYPE_DATETIME, C_STRING_WITH_LEN("ERASED_UTC"), 64},
-        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_GCN"), 0}
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("ERASED_GCN"), 0},
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("CYCLED_SCN"), 0},
+        {MYSQL_TYPE_DATETIME, C_STRING_WITH_LEN("CYCLED_UTC"), 64},
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("CYCLED_GCN"), 0},
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("TXN_HISTORY_LENGTH"), 0},
+        {MYSQL_TYPE_LONGLONG, C_STRING_WITH_LEN("RETENTION_GCN"), 0},
     };
 
     for (size_t i = 0; i < COLUMN_LAST; i++) {
@@ -181,7 +191,7 @@ class Proc_purge_status : public Proc {
 
   static Proc *instance();
 
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual const std::string str() const override {

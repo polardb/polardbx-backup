@@ -72,7 +72,7 @@ void MyXAInfo::init_by_txn_slot(const txn_slot_t *txn_slot) {
   ut_ad(txn_slot);
 
   status = txn_slot->is_rollback() ? XA_status::ROLLBACK : XA_status::COMMIT;
-  /** if TXN_UNDO_LOG_COMMITED or TXN_UNDO_LOG_PURGED, must be
+  /** if txn_slot_t::COMMITED or txn_slot_t::PURGED, must be
   non proposal. */
   txn_slot->image.copy_to_gcn(gcn);
   is_proposal = false;

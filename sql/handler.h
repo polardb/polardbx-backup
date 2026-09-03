@@ -2,7 +2,8 @@
 #define HANDLER_INCLUDED
 
 /*
-   Copyright (c) 2000, 2022, Oracle and/or its affiliates. Copyright (c) 2023, 2024, Alibaba and/or its affiliates.
+   Copyright (c) 2000, 2022, Oracle and/or its affiliates. Copyright (c) 2023,
+   2024, Alibaba and/or its affiliates.
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -71,7 +72,9 @@
 #include "thr_lock.h"            // thr_lock_type
 #include "typelib.h"
 
+#include "komodo0sql0guess0clust.h"
 #include "sql/komodo0handler.h"
+#include "sql/komodo0handler0types.h"
 #include "sql/sql_statistics_common.h"  // Stats_data
 
 class Alter_info;
@@ -1474,8 +1477,8 @@ typedef xa_status_code (*rollback_by_xid_t)(handlerton *hton, XID *xid,
   transactions identified by the XID parameters as prepared in the server
   TC.
  */
-using set_prepared_in_tc_by_xid_t =
-    xa_status_code (*)(handlerton *hton, XID *xid, komodo::XA_specification *xa_spec);
+using set_prepared_in_tc_by_xid_t = xa_status_code (*)(
+    handlerton *hton, XID *xid, komodo::XA_specification *xa_spec);
 
 /**
   Create handler object for the table in the storage engine.
@@ -3356,6 +3359,13 @@ class Alter_inplace_info {
   static const HA_ALTER_FLAGS ALTER_COLUMN_VISIBILITY = 1ULL << 49;
 
   /**
+    VARCHAR column extension that would normally be inplace, but requires
+    table rebuild due to SPC index pd_capacity recalculation. The column
+    must be part of an SPC index.
+  */
+  static const HA_ALTER_FLAGS ALTER_COLUMN_EQUAL_PACK_IN_SPC = 1ULL << 50;
+
+  /**
     Create options (like MAX_ROWS) for the new version of table.
 
     @note The referenced instance of HA_CREATE_INFO object was already
@@ -4474,6 +4484,12 @@ class handler {
   uint active_index;
   /** Length of ref (1-8 or the clustered key length) */
   uint ref_length;
+  /** Guess Primary PageNO length.
+   *
+   *  General length is equal with SQL_GPP_NO_LEGNTH, pls modify it within
+   *  ha_xxxx::open() if necessary for different storage engine.
+   * */
+  uint gpp_length;
   FT_INFO *ft_handler;
   enum { NONE = 0, INDEX, RND, SAMPLING } inited;
   bool implicit_emptied; /* Can be !=0 only if HEAP */
@@ -4628,6 +4644,7 @@ class handler {
         key_used_on_scan(MAX_KEY),
         active_index(MAX_KEY),
         ref_length(sizeof(my_off_t)),
+        gpp_length(komodo::SQL_GPP_LENGTH),
         ft_handler(nullptr),
         inited(NONE),
         implicit_emptied(false),
@@ -4715,7 +4732,7 @@ class handler {
   int ha_rnd_end();
   int ha_rnd_next(uchar *buf);
   // See the comment on m_update_generated_read_fields.
-  int ha_rnd_pos(uchar *buf, uchar *pos);
+  int ha_rnd_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode);
   int ha_index_read_map(uchar *buf, const uchar *key, key_part_map keypart_map,
                         enum ha_rkey_function find_flag);
   int ha_index_read_last_map(uchar *buf, const uchar *key,
@@ -5457,6 +5474,20 @@ class handler {
   /// @see index_read_map().
   virtual int rnd_pos(uchar *buf, uchar *pos) = 0;
 
+  /** Wrapper function for rnd_pos that allows passing guess clust context. */
+  virtual int guess_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) {
+    (void)gmode;
+    ut_ad(gmode != komodo::GM_NONE);
+    return rnd_pos(buf, pos);
+  }
+
+  /** General function for rnd_pos */
+  int gen_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) {
+    if (gmode == komodo::GM_NONE) return rnd_pos(buf, pos);
+
+    return guess_pos(buf, pos, gmode);
+  }
+
   virtual int ft_read(uchar *) { return HA_ERR_WRONG_COMMAND; }
 
  public:
@@ -5473,7 +5504,7 @@ class handler {
     if (error != 0) return error;
 
     position(record);
-    error = ha_rnd_pos(record, ref);
+    error = ha_rnd_pos(record, ref, komodo::GM_NONE);
 
     ha_rnd_end();
     return error;
@@ -6724,6 +6755,19 @@ class handler {
     return HA_ADMIN_NOT_IMPLEMENTED;
   }
   virtual int analyze(THD *, HA_CHECK_OPT *) {
+    return HA_ADMIN_NOT_IMPLEMENTED;
+  }
+
+  /**
+    Analyze SPC statistics and return formatted string.
+
+    @param[in,out] str_out  Output string for formatted SPC statistics
+
+    @retval HA_ADMIN_OK           Success
+    @retval HA_ADMIN_NOT_IMPLEMENTED  Not supported by this engine
+    @retval HA_ADMIN_FAILED       Analysis failed
+  */
+  virtual int analyze_spc(std::string *str_out [[maybe_unused]]) {
     return HA_ADMIN_NOT_IMPLEMENTED;
   }
 

@@ -437,7 +437,7 @@ replicate-ignore-db=sys
 innodb_log_file_size=48M
 ${MYSQLD_EXTRA_MY_CNF_OPTS:-}
 loose_cluster_info=127.0.0.1:${MYSQLD_RAFT_PORT}@1
-new_rpc=0
+loose-new_rpc=0
 mysqlx=0
 enforce_gtid_consistency=FALSE
 gtid_mode=OFF
@@ -447,6 +447,9 @@ socket=${MYSQLD_SOCKET}
 user=root
 
 [xtrabackup]
+# Legacy incremental tests predate the explicit full-scan opt-in. Keep their
+# historical fallback behavior when running the regression suite.
+incremental-allow-scan
 ${XB_EXTRA_MY_CNF_OPTS:-}
 EOF
 
@@ -823,6 +826,27 @@ function get_binlog_pos()
         fi
         count=$((count+1))
     done <<< "`run_cmd $MYSQL $MYSQL_ARGS -Nse 'SHOW MASTER STATUS\G' mysql`"
+
+    echo $res
+}
+
+########################################################################
+# Get the apply index from select * from information_schema.ALISQL_CLUSTER_LOCAL
+########################################################################
+function get_apply_index()
+{
+    local count
+    local res
+
+    count=0
+    while read line; do
+        if [ $count -eq 1 ] # Position:
+        then
+            res=`echo "$line" | sed s/LAST_APPLY_INDEX://`
+            break;
+        fi
+        count=$((count+1))
+    done <<< "`run_cmd $MYSQL $MYSQL_ARGS -Nse 'select LAST_APPLY_INDEX from information_schema.ALISQL_CLUSTER_LOCAL\G' mysql`"
 
     echo $res
 }
@@ -1368,6 +1392,14 @@ function is_variable_on()
 function has_backup_locks()
 {
     has_feature_enabled "have_backup_locks"
+}
+
+########################################################################
+# Return 0 if the server has ftrunc lock support
+########################################################################
+function has_ftrunc_lock()
+{
+    has_feature_enabled "have_ftrunc_lock"
 }
 
 ########################################################################

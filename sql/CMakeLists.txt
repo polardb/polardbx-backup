@@ -650,6 +650,7 @@ SET(SQL_SHARED_SOURCES
   trans_proc/returning.cc
   trans_proc/returning_parse.cc
   package/proc_gpp.cc
+  package/proc_spc_analyze.cc
   trans_proc/implicit_savepoint.cc
   ccl/ccl_cache.cc
   ccl/ccl.cc
@@ -663,6 +664,8 @@ SET(SQL_SHARED_SOURCES
   ccl/ccl_hint.cc
   ccl/ccl_bucket.cc
   daemon_proxy_keyring/daemon_proxy_keyring.cc
+  enc_checksum/enc_checksum.cc
+  enc_checksum/enc_checksum_noop.cc
   sql_statistics.cc
   ppi/ppi.cc
   ppi/ppi_noop.cc
@@ -698,7 +701,8 @@ SET(SQL_SHARED_SOURCES
   komodo0rpl0rli.cc
   transaction/komodo0undo0proc.cc
   komodo0sql0class.cc
-  # package/proc_cleanout.cc
+  komodo0sql0guess0clust.cc
+  komodo0handler0types.cc
 )
 
 IF(BUILD_IS_SINGLE_CONFIG)

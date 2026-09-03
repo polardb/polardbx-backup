@@ -194,7 +194,7 @@ void GCN::boot() {
   m_gcn.store(meta.gcn);
   m_persisted_gcn.store(meta.gcn);
 
-  ut_ad(m_gcn >= GCN_INITIAL && m_gcn <= GCN_MAX);
+  ut_ad(m_gcn >= GCN_INSTALL_VALUE && m_gcn <= GCN_MAX);
 
   lizard_system(ER_LIZARD) << "GCS Read GCN: " << m_persisted_gcn.load();
 

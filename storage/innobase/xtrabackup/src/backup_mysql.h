@@ -189,6 +189,16 @@ MYSQL *xb_mysql_connect();
 MYSQL_RES *xb_mysql_query(MYSQL *connection, const char *query, bool use_result,
                           bool die_on_error = true);
 
+/** Acquire ftrunc lock.
+ @param[in]  connection  MySQL connection handle
+ @return     false if lock was acquired successfully or procedure doesn't exist,
+             true if other error occurred */
+bool acquire_ftrunc_lock(MYSQL *connection);
+
+/** Release ftrunc lock.
+ @param[in]  connection  MySQL connection handle */
+void release_ftrunc_lock(MYSQL *connection);
+
 my_ulonglong xb_mysql_numrows(MYSQL *connection, const char *query,
                               bool die_on_error);
 
@@ -277,5 +287,8 @@ void check_dump_innodb_buffer_pool(MYSQL *connection);
  * @return true if tables with row versions > 0 */
 bool print_instant_versioned_tables(MYSQL *connection);
 extern log_status_t log_status;
+
+/* server_id validation */
+bool get_mysql_server_id(uint32_t *out_server_id);
 
 #endif

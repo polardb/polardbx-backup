@@ -127,7 +127,6 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "xb0xb.h"
 
 #include "lizard0cleanout0safe.h"
-#include "lizard0erase.h"
 #include "lizard0fsp.h"
 #include "lizard0gcs.h"
 #include "lizard0gcs0history.h"
@@ -135,8 +134,11 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0txn.h"
 #include "lizard0txn0space.h"
 #include "lizard0undo.h"
-#include "lizard0undo0retent.h"
 #include "lizard0undo0types.h"
+#include "lizard0trx0erase.h"
+#include "lizard0undo0retent.h"
+#include "lizard0trx0history.h"
+#include "lizard0srv0cycle.h"
 
 /** fil_space_t::flags for hard-coded tablespaces */
 extern uint32_t predefined_flags;
@@ -209,6 +211,7 @@ mysql_pfs_key_t srv_error_monitor_thread_key;
 mysql_pfs_key_t srv_lock_timeout_thread_key;
 mysql_pfs_key_t srv_master_thread_key;
 mysql_pfs_key_t srv_monitor_thread_key;
+mysql_pfs_key_t srv_cycle_thread_key;
 mysql_pfs_key_t srv_purge_thread_key;
 mysql_pfs_key_t srv_worker_thread_key;
 mysql_pfs_key_t trx_recovery_rollback_thread_key;
@@ -1597,8 +1600,7 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
 
   dberr_t err;
   mtr_t mtr;
-  lizard::purge_heap_t *purge_heap = nullptr;
-  lizard::erase_heap_t *erase_heap = nullptr;
+  lizard::pe_heap_t *hp = nullptr;
 
   assert(srv_dict_metadata == nullptr);
   /* Reset the start state. */
@@ -2026,20 +2028,17 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
     after the double write buffers haves been created. */
     trx_sys_create_sys_pages();
 
-    trx_purge_sys_mem_create();
+    /** clean/purge/erase memory structure. */
+    lizard::trx_history_sys_mem_create();
 
-    lizard::trx_erase_sys_mem_create();
-
-    std::tie(purge_heap, erase_heap) = trx_sys_init_at_db_start();
+    hp = trx_sys_init_at_db_start();
 
     /* The purge system needs to create the purge view and
     therefore requires that the trx_sys is inited. */
 
-    trx_purge_sys_initialize(srv_threads.m_purge_workers_n, purge_heap);
+    lizard::trx_history_sys_initialize(hp);
 
-    lizard::trx_erase_sys_initialize(srv_threads.m_purge_workers_n, erase_heap);
-
-    lizard::undo_retention_init();
+    lizard::Undo_manager::instance().init();
 
     err = dict_create();
 
@@ -2461,15 +2460,14 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
       return (srv_init_abort(err));
     }
 
-    trx_purge_sys_mem_create();
-    lizard::trx_erase_sys_mem_create();
+    lizard::trx_history_sys_mem_create();
 
     /* The purge system needs to create the purge view and
     therefore requires that the trx_sys is inited. */
-    std::tie(purge_heap, erase_heap) = trx_sys_init_at_db_start();
+    hp = trx_sys_init_at_db_start();
 
     if (srv_is_upgrade_mode) {
-      if (!purge_heap->empty()) {
+      if (!hp->purge_heap->empty()) {
         ib::info(ER_IB_MSG_1144);
         srv_upgrade_old_undo_found = true;
       }
@@ -2483,16 +2481,14 @@ dberr_t srv_start(bool create_new_db IF_XB(, lsn_t to_lsn)) {
       srv_undo_tablespaces_upgrade();
     }
 
-    DBUG_EXECUTE_IF("check_no_undo", ut_ad(purge_heap->empty()););
+    DBUG_EXECUTE_IF("check_no_undo", ut_ad(hp->purge_heap->empty()););
 
     /* The purge system needs to create the purge view and
     therefore requires that the trx_sys and trx lists were
     initialized in trx_sys_init_at_db_start(). */
-    trx_purge_sys_initialize(srv_threads.m_purge_workers_n, purge_heap);
+    lizard::trx_history_sys_initialize(hp);
 
-    lizard::trx_erase_sys_initialize(srv_threads.m_purge_workers_n, erase_heap);
-
-    lizard::undo_retention_init();
+    lizard::Undo_manager::instance().init();
   }
 
   /* Open temp-tablespace and keep it open until shutdown. */
@@ -2730,6 +2726,13 @@ void srv_start_purge_threads() {
     return;
   }
 
+  srv_threads.m_cycle_coordinator = os_thread_create(
+      srv_cycle_thread_key, 0, lizard::srv_cycle_coordinator_thread);
+
+  srv_threads.m_cycle_coordinator.start();
+
+  lizard::srv_start_wait_for_cycle_to_start();
+
   srv_threads.m_purge_coordinator =
       os_thread_create(srv_purge_thread_key, 0, srv_purge_coordinator_thread);
 
@@ -2935,6 +2938,8 @@ void srv_pre_dd_shutdown() {
     ut_a(!srv_thread_is_active(srv_threads.m_fts_optimize));
     ut_a(!srv_thread_is_active(srv_threads.m_ts_alter_encrypt));
 
+    ut_a(!srv_thread_is_active(srv_threads.m_cycle_coordinator));
+
     /* In read-only mode, there is no master thread. */
     ut_a(!srv_thread_is_active(srv_threads.m_master));
 
@@ -3015,6 +3020,16 @@ void srv_pre_dd_shutdown() {
 
   srv_shutdown_set_state(SRV_SHUTDOWN_PURGE);
 
+  for (uint32_t count = 1;
+       srv_thread_is_active(srv_threads.m_cycle_coordinator); ++count) {
+    lizard::srv_cycle_wakeup();
+    if (count % SHUTDOWN_SLEEP_ROUNDS == 0) {
+      ib::info(ER_IB_MSG_1152);
+    }
+    std::this_thread::sleep_for(
+        std::chrono::microseconds(SHUTDOWN_SLEEP_TIME_US));
+  }
+
   for (uint32_t count = 1; srv_purge_threads_active(); ++count) {
     srv_purge_wakeup();
     if (count % SHUTDOWN_SLEEP_ROUNDS == 0) {
@@ -3043,6 +3058,7 @@ void srv_pre_dd_shutdown() {
     std::this_thread::sleep_for(
         std::chrono::microseconds(SHUTDOWN_SLEEP_TIME_US));
   }
+
   if (srv_start_state_is_set(SRV_START_STATE_SCN_HIST)) {
     lizard::srv_scn_history_thread_deinit();
   }
@@ -3379,7 +3395,7 @@ void srv_shutdown() {
 
   /* This must be disabled before closing the buffer pool
   and closing the data dictionary.  */
-  btr_search_disable();
+  btr_search_disable_by_internal();
 
   ibuf_close();
   ddl_log_close();
@@ -3389,7 +3405,7 @@ void srv_shutdown() {
   lock_sys_close();
   trx_pool_close();
 
-  lizard::Undo_retention::destroy();
+  lizard::Undo_manager::instance().destory();
   lizard::txn_undo_hash_close();
   lizard::gcs_close();
   lizard::gp_sys_destroy();

@@ -212,6 +212,9 @@ struct Srv_threads {
   /** Thread writing recovered pages during recovery. */
   IB_thread m_recv_writer;
 
+  /** Cycle coordinator */
+  IB_thread m_cycle_coordinator;
+
   /** Purge coordinator (also being a worker) */
   IB_thread m_purge_coordinator;
 
@@ -433,6 +436,9 @@ extern char *srv_log_group_home_dir;
 
 /** Enable or Disable Encrypt of REDO tablespace. */
 extern bool srv_redo_log_encrypt;
+
+/** Enable or disable encrypted-page checksum verification before decrypt. */
+extern bool srv_verify_enc_checksum;
 
 /* Maximum number of redo files of a cloned DB. */
 constexpr size_t SRV_N_LOG_FILES_CLONE_MAX = 1000;
@@ -668,6 +674,7 @@ void innobase_set_open_files_limit(long new_limit);
 extern ulong srv_fatal_semaphore_wait_threshold;
 extern uint srv_flush_log_at_timeout;
 extern bool srv_btr_search_enabled;
+extern bool srv_polarx_btree_search_mode;
 extern ulong srv_replication_delay;
 
 extern ulong srv_log_wait_for_write_timeout;
@@ -802,6 +809,8 @@ extern struct export_var_t export_vars;
 /** Global counters */
 extern srv_stats_t srv_stats;
 
+extern ulong srv_spc_analyze_sample_percentage;
+
 /* Keys to register InnoDB threads with performance schema */
 
 #ifdef UNIV_PFS_THREAD
@@ -834,6 +843,7 @@ extern mysql_pfs_key_t srv_error_monitor_thread_key;
 extern mysql_pfs_key_t srv_lock_timeout_thread_key;
 extern mysql_pfs_key_t srv_master_thread_key;
 extern mysql_pfs_key_t srv_monitor_thread_key;
+extern mysql_pfs_key_t srv_cycle_thread_key;
 extern mysql_pfs_key_t srv_purge_thread_key;
 extern mysql_pfs_key_t srv_worker_thread_key;
 extern mysql_pfs_key_t trx_recovery_rollback_thread_key;
@@ -985,8 +995,9 @@ enum srv_thread_type {
               queries and queries released from
               lock wait */
   SRV_PURGE,  /*!< Purge coordinator thread */
-  SRV_MASTER  /*!< the master thread, (whose type
-              number must be biggest) */
+  SRV_MASTER, /*!< the master thread, (whose type
+             number must be biggest) */
+  SRV_CYCLE   // Cycle coordinator thread
 };
 
 /** Boots Innobase server. */
@@ -1169,6 +1180,7 @@ struct export_var_t {
   ulint innodb_buffer_pool_bytes_data;                /*!< File bytes used */
   ulint innodb_buffer_pool_pages_dirty;               /*!< Dirty data pages */
   ulint innodb_buffer_pool_bytes_dirty; /*!< File bytes modified */
+  double innodb_buffer_pool_dirty_ratio;               /*!< Dirty ratio */
   ulint innodb_buffer_pool_pages_misc;  /*!< Miscellaneous pages */
   ulint innodb_buffer_pool_pages_free;  /*!< Free pages */
 #ifdef UNIV_DEBUG
@@ -1286,6 +1298,20 @@ struct srv_slot_t {
   /** Suspended query thread (only used for user threads). */
   que_thr_t *thr;
 };
+
+srv_slot_t *srv_reserve_slot(
+    srv_thread_type type); /*!< in: type of the thread */
+/** Release a thread's slot. */
+void srv_free_slot(srv_slot_t *slot); /*!< in/out: thread slot */
+/**
+Check if purge should stop.
+@return true if it should shutdown. */
+bool srv_purge_should_exit(
+    ulint n_purged); /*!< in: pages purged in last batch */
+int64_t srv_suspend_thread(srv_slot_t *slot); /*!< in/out: thread slot */
+
+extern void srv_wakeup_if_suspend(srv_slot_t *slot);
+
 #endif /* !UNIV_HOTBACKUP */
 
 #endif

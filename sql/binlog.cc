@@ -2666,6 +2666,7 @@ int MYSQL_BIN_LOG::rollback(THD *thd, bool all) {
     Transaction_ctx *trn_ctx = thd->get_transaction();
     trn_ctx->store_commit_parent(
         m_dependency_tracker.get_max_committed_timestamp());
+    thd->cpolicy_ctx.reset();
   }
 
   DBUG_PRINT("debug", ("error: %d", error));
@@ -3148,6 +3149,11 @@ bool trans_cannot_safely_rollback(const THD *thd) {
 */
 bool stmt_cannot_safely_rollback(const THD *thd) {
   return thd->get_transaction()->cannot_safely_rollback(Transaction_ctx::STMT);
+}
+
+static bool is_binlog_cache_empty(const THD *thd) {
+  binlog_cache_mngr *const cache_mngr = thd_get_cache_mngr(thd);
+  return (cache_mngr == nullptr || cache_mngr->is_binlog_empty());
 }
 
 /**
@@ -8027,6 +8033,10 @@ int MYSQL_BIN_LOG::prepare(THD *thd, bool all) {
   // Invoke `commit` if we're dealing with `XA PREPARE` in order to use BCG
   // to write the event to file.
   if (!error && all && is_xa_prepare(thd)) {
+    if (is_binlog_cache_empty(thd)) {
+      assert(thd->cpolicy_ctx.is_explicit_policy());
+      komodo::commit_policy_decide(thd);
+    }
     return this->commit(thd, true);
   }
 
@@ -8325,14 +8335,6 @@ TC_LOG::enum_result MYSQL_BIN_LOG::commit(THD *thd, bool all) {
   } else if (!skip_commit) {
     if (trx_coordinator::commit_in_engines(thd, all))
       return RESULT_INCONSISTENT;
-  } else {
-    /** When sql_log_bin is set as false for the current session, no binlog will
-     * be written (cache_mngr may not be nullptr). Ordered_commit will not be
-     * called for this case. As a result, @func:set_prepared_in_tc_in_engines
-     * will be skipped when exectuing XA Prepare. However, we still need to call
-     * @func:commit_policy_decide to make sure that proper GCN is generated.
-     */
-    komodo::commit_policy_decide(thd);
   }
 
   return RESULT_SUCCESS;

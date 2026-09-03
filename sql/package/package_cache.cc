@@ -60,6 +60,7 @@
 #include "sql/package/proc_gpp.h"
 #include "sql/package/proc_cleanout.h"
 
+#include "sql/package/proc_spc_analyze.h"
 namespace im {
 
 /* All package memory usage aggregation point */
@@ -326,6 +327,9 @@ void package_context_init() {
   //   register_package<Proc, Conn_proc_comment>(PROC_CONN_SCHEMA);
   //   /* dbms_conn.show_connection(...) */
   //   register_package<Proc, Conn_proc_show>(PROC_CONN_SCHEMA);
+
+  //   /* dbms_spc.analyze_table(table_name) */
+  //   register_package<Proc, Proc_spc_analyze_table>(SPC_PROC_SCHEMA);
 }
 
 } /* namespace im */

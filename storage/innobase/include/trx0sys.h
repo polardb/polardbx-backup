@@ -53,20 +53,16 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <vector>
 #include "trx0trx.h"
 
-#include "lizard0erase0types.h"
-#include "lizard0purge0types.h"
+#include "lizard0trx0erase0types.h"
+#include "lizard0trx0purge0types.h"
 
 #ifndef UNIV_HOTBACKUP
 
 namespace lizard {
 extern trx_id_t gcs_load_next_tid();
-/** Purge and erase heap pair. */
-using pe_heap_t = std::pair<lizard::purge_heap_t *, lizard::erase_heap_t *>;
+struct pe_heap_t;
+extern ulint trx_rseg_history_len();
 }  // namespace lizard
-
-// Forward declaration
-// class MVCC;
-// class ReadView;
 
 /** The transaction system */
 extern trx_sys_t *trx_sys;
@@ -79,7 +75,7 @@ static inline bool trx_sys_hdr_page(const page_id_t &page_id);
 /** Creates and initializes the central memory structures for the transaction
  system. This is called when the database is started.
  @return pair of min binary heaps of rsegs to purge / erase */
-lizard::pe_heap_t trx_sys_init_at_db_start(void);
+lizard::pe_heap_t *trx_sys_init_at_db_start(void);
 
 /** Creates the trx_sys instance and initializes purge_queue and mutex. */
 void trx_sys_create(void);
@@ -487,10 +483,6 @@ struct trx_sys_t {
 
   /** @{ */
 
-  /** Multi version concurrency control manager */
-
-  // MVCC *mvcc;
-
   /** Vector of pointers to rollback segments. These rsegs are iterated
   and added to the end under a read lock. They are deleted under a write
   lock while the vector is adjusted. They are created and destroyed in
@@ -505,12 +497,16 @@ struct trx_sys_t {
 
   /** Length of the TRX_RSEG_HISTORY list (update undo logs for committed
   transactions). */
-  std::atomic<uint64_t> rseg_history_len;
+  std::atomic<uint64_t> update_rseg_history_len;
 
   /** @} */
 
   /* Members protected by either trx_sys_t::mutex or serialisation_mutex. */
   char pad1[ut::INNODB_CACHE_LINE_SIZE];
+
+  /** Length of the TRX_RSEG_HISTORY list (txn slot logs for committed
+   * transactions)*/
+  std::atomic<uint64_t> txn_rseg_history_len;
 
   /** @{ */
 

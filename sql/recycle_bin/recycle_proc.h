@@ -129,7 +129,7 @@ class Recycle_proc_show : public Recycle_proc_base {
   /**
     Evoke the sql_cmd object for show_tables() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Recycle_proc_show() {}
@@ -202,7 +202,7 @@ class Recycle_proc_purge : public Recycle_proc_base {
   /**
     Evoke the sql_cmd object for purge_table() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Recycle_proc_purge() {}
@@ -302,7 +302,7 @@ class Recycle_proc_restore : public Recycle_proc_base {
   /**
     Evoke the sql_cmd object for restore_table() proc.
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd,
+  virtual Sql_cmd *invoke_cmd(THD *thd,
                              mem_root_deque<Item *> *list) const override;
 
   virtual ~Recycle_proc_restore() {}

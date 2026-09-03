@@ -491,7 +491,7 @@ function get_version_info()
             ;;
     esac
 
-    XB_PATH="`which $XB_BIN`"
+    XB_PATH="$(type -P "$XB_BIN")"
     if [ -z "$XB_PATH" ]
     then
 	vlog "Cannot find '$XB_BIN' in PATH"

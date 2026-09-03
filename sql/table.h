@@ -1474,7 +1474,7 @@ struct TABLE {
   uchar *insert_values{nullptr};      /* used by INSERT ... UPDATE */
 
   /// Buffer for use in multi-row reads. Initially empty.
-  Record_buffer m_record_buffer{0, 0, nullptr};
+  Record_buffer m_record_buffer{0, 0, 0, nullptr};
 
   /*
     Map of keys that can be used to retrieve all data from this table
@@ -1693,6 +1693,8 @@ struct TABLE {
     and max #key parts that range access would use.
   */
   ha_rows quick_rows[MAX_KEY]{0};
+
+  ha_rows quick_rows_canonical[MAX_KEY]{0};
 
   /* Bitmaps of key parts that =const for the entire join. */
   key_part_map const_key_parts[MAX_KEY]{0};

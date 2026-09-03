@@ -35,6 +35,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "univ.i"
 
+#include "komodo0handler0types.h"
 #include "srv0srv.h"
 
 class THD;
@@ -81,7 +82,7 @@ struct generic_vars_t {
 
   ulint scan_cleanout_txn_clean;
   ulint scan_cleanout_gpp_clean;
-  ulint ddl_cleanout_clean;
+  ulint pread_cleanout_clean;
   ulint commit_cleanout_clean;
 
   /*Max commit gcn. */
@@ -89,6 +90,9 @@ struct generic_vars_t {
 
   /* Max purged gcn, snapshot gcn before that is too old to asof select. */
   ulint purged_gcn;
+
+  /* retention gcn */
+  ulint retention_gcn;
 
   /** txn undo log segment put into rseg cached list */
   ulint txn_undo_log_recycle;
@@ -133,6 +137,33 @@ struct generic_vars_t {
   ulint query_wait_count;
   ulint query_wait_time;
   ulint query_wait_timeout;
+
+  /** Polarx btree search mode hit count. */
+  ulint polarx_btree_search_mode_hit;
+  /** Polarx btree search mode miss count. */
+  ulint polarx_btree_search_mode_miss;
+  /** Current number of working purge threads */
+  ulint n_purge_threads;
+  
+  /** Count of gpp hit during the scan of rowid intersection. */
+  ulint rowid_intersection_gpp_hit;
+  /** Count of gpp miss during the scan of rowid intersection. */
+  ulint rowid_intersection_gpp_miss;
+
+  /** Count of gpp hit during the scan of rowid union. */
+  ulint rowid_union_gpp_hit;
+  /** Count of gpp miss during the scan of rowid union. */
+  ulint rowid_union_gpp_miss;
+
+  /** Count of gpp hit during the scan of sort union. */
+  ulint index_merge_gpp_hit;
+  /** Count of gpp miss during the scan of sort union. */
+  ulint index_merge_gpp_miss;
+
+  /** Count of gpp hit during the scan of multi-range read. */
+  ulint multi_range_read_gpp_hit;
+  /** Count of gpp miss during the scan of multi-range read. */
+  ulint multi_range_read_gpp_miss;
 };
 
 struct generic_stats_t {
@@ -182,7 +213,7 @@ struct generic_stats_t {
 
   ulint_ctr_1_t scan_cleanout_txn_clean;
   ulint_ctr_1_t scan_cleanout_gpp_clean;
-  ulint_ctr_1_t ddl_cleanout_clean;
+  ulint_ctr_1_t pread_cleanout_clean;
   ulint_ctr_1_t commit_cleanout_clean;
 
   ulint_ctr_1_t txn_undo_log_recycle;
@@ -221,6 +252,29 @@ struct generic_stats_t {
   ulint_ctr_1_t query_wait_count;
   ulint_ctr_1_t query_wait_time;
   ulint_ctr_1_t query_wait_timeout;
+
+  ulint_ctr_1_t polarx_btree_search_mode_hit;
+  ulint_ctr_1_t polarx_btree_search_mode_miss;
+
+  /* Count of gpp hit during the scan of rowid intersection. */
+  ulint_ctr_1_t rowid_intersection_gpp_hit;
+  /** Count of gpp miss during the scan of rowid intersection. */
+  ulint_ctr_1_t rowid_intersection_gpp_miss;
+
+  /* Count of gpp hit during the scan of rowid union. */
+  ulint_ctr_1_t rowid_union_gpp_hit;
+  /** Count of gpp miss during the scan of rowid union. */
+  ulint_ctr_1_t rowid_union_gpp_miss;
+
+  /* Count of gpp hit during the scan of sort union. */
+  ulint_ctr_1_t index_merge_gpp_hit;
+  /** Count of gpp miss during the scan of sort union. */
+  ulint_ctr_1_t index_merge_gpp_miss;
+
+  /* Count of gpp hit during the scan of multi-range read. */
+  ulint_ctr_1_t multi_range_read_gpp_hit;
+  /** Count of gpp miss during the scan of multi-range read. */
+  ulint_ctr_1_t multi_range_read_gpp_miss;
 };
 
 extern bool stat_enabled;
@@ -277,9 +331,9 @@ inline void scan_cleanout_gpp_clean_stat(ulint value) {
   }
 }
 
-inline void ddl_cleanout_clean_stat(ulint value) {
+inline void pread_cleanout_clean_stat(ulint value) {
   if (value > 0 && stat_enabled) {
-    generic_stats.ddl_cleanout_clean.add(value);
+    generic_stats.pread_cleanout_clean.add(value);
   }
 }
 inline void commit_cleanout_clean_stat(ulint value) {
@@ -290,6 +344,69 @@ inline void commit_cleanout_clean_stat(ulint value) {
 
 inline void cleanout_cursor_restore_fail_stat() {
   generic_stats.cleanout_cursor_restore_fail.inc();
+}
+
+inline void rowid_intersection_gpp_stat(bool hit) {
+  if (!stat_enabled) return;
+  if (hit) {
+    generic_stats.rowid_intersection_gpp_hit.inc();
+  } else {
+    generic_stats.rowid_intersection_gpp_miss.inc();
+  }
+}
+
+inline void rowid_union_gpp_stat(bool hit) {
+  if (!stat_enabled) return;
+  if (hit) {
+    generic_stats.rowid_union_gpp_hit.inc();
+  } else {
+    generic_stats.rowid_union_gpp_miss.inc();
+  }
+}
+
+inline void index_merge_gpp_stat(bool hit) {
+  if (!stat_enabled) return;
+  if (hit) {
+    generic_stats.index_merge_gpp_hit.inc();
+  } else {
+    generic_stats.index_merge_gpp_miss.inc();
+  }
+}
+inline void multi_range_read_gpp_stat(bool hit) {
+  if (!stat_enabled) return;
+  if (hit) {
+    generic_stats.multi_range_read_gpp_hit.inc();
+  } else {
+    generic_stats.multi_range_read_gpp_miss.inc();
+  }
+}
+
+inline void index_pos_guess_clust_stat(komodo::guess_mode_t gmode, bool hit) {
+  switch (gmode) {
+    case komodo::GM_ROWID_INTERSECTION:
+      rowid_intersection_gpp_stat(hit);
+      break;
+    case komodo::GM_ROWID_UNION:
+      rowid_union_gpp_stat(hit);
+      break;
+    case komodo::GM_INDEX_MERGE:
+      index_merge_gpp_stat(hit);
+      break;
+    case komodo::GM_MRR:
+      multi_range_read_gpp_stat(hit);
+      break;
+    default:
+      ut_ad(false);
+      break;
+  }
+}
+
+inline void polarx_btree_search_mode_stat(bool hit) {
+  if (hit) {
+    generic_stats.polarx_btree_search_mode_hit.inc();
+  } else {
+    generic_stats.polarx_btree_search_mode_miss.inc();
+  }
 }
 
 }  // namespace lizard

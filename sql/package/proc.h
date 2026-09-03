@@ -152,7 +152,7 @@ class Proc : public PSI_memory_base {
 
     @retval       Sql cmd
   */
-  virtual Sql_cmd *evoke_cmd(THD *thd, mem_root_deque<Item *> *list) const = 0;
+  virtual Sql_cmd *invoke_cmd(THD *thd, mem_root_deque<Item *> *list) const = 0;
 
   Result_type get_result_type() const { return m_result_type; }
 

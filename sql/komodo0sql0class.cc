@@ -75,7 +75,6 @@ Implicit_trans_policy_guard::Implicit_trans_policy_guard(THD *thd)
   m_state.backup(m_thd);
   /** Reset query and commit policy, and take single shard. */
   m_thd->reset_trans_policy();
-  m_thd->cpolicy_ctx.activate_single_shard();
 }
 
 }  // namespace komodo

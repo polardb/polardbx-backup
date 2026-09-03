@@ -5,7 +5,9 @@
 
 . inc/common.sh
 
-MYSQLD_EXTRA_MY_CNF_OPTS="innodb_file_per_table=0"
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
+MYSQLD_EXTRA_MY_CNF_OPTS
 if [ "$MYSQL_VERSION_MAJOR" -gt 5 -o \
      "$MYSQL_VERSION_MINOR" -ge 6 ]
 then

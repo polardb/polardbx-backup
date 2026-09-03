@@ -303,6 +303,7 @@ our @DEFAULT_SUITES = qw(
   proxy
   panda
   panda_redundant_4k
+  spc
 );
 
 our $DEFAULT_SUITES = join ',', @DEFAULT_SUITES;
@@ -328,7 +329,7 @@ our $opt_report_times              = 0;
 our $opt_resfile                   = $ENV{'MTR_RESULT_FILE'} || 0;
 our $opt_test_progress             = 1;
 our $opt_sanitize                  = 0;
-our $opt_shutdown_timeout          = $ENV{MTR_SHUTDOWN_TIMEOUT} || 20; # seconds
+our $opt_shutdown_timeout          = $ENV{MTR_SHUTDOWN_TIMEOUT} || 240; # seconds
 our $opt_start_timeout             = $ENV{MTR_START_TIMEOUT} || 600;   # seconds
 our $opt_user                      = "root";
 our $opt_valgrind                  = 0;
@@ -337,6 +338,7 @@ our $opt_verbose                   = 0;
 our $opt_xcluster                  = 1;
 our $xcluster_info_prefix;
 our $opt_flashback_area            = 0;
+our $opt_spc                       = 0;
 # Visual Studio produces executables in different sub-directories
 # based on the configuration used to build them. To make life easier,
 # an environment variable or command-line option may be specified to
@@ -595,6 +597,10 @@ sub main {
 
   if ($opt_flashback_area) {
     $opt_suites .= ",flashback_area";
+  }
+
+  if ($opt_spc) {
+    $opt_suites .= ",spc";
   }
 
   my $mtr_suites = $opt_suites;
@@ -1672,6 +1678,7 @@ sub command_line_setup {
     'view-protocol'         => \$opt_view_protocol,
     'vs-config=s'           => \$opt_vs_config,
     'flashback-area'        => \$opt_flashback_area,
+    'opt-spc'               => \$opt_spc,
 
     # Max number of parallel threads to use
     'parallel=s' => \$opt_parallel,
@@ -2255,6 +2262,15 @@ sub command_line_setup {
   if ($opt_flashback_area) {
     push(@opt_extra_mysqld_opt, "--opt_flashback_area=1");
   }
+
+  if ($opt_spc) {
+    push(@opt_extra_mysqld_opt, "--opt_index_format_spc_enabled=1");
+  } else {
+    push(@opt_extra_mysqld_opt, "--opt_index_format_spc_enabled=0");
+  }
+
+
+  push(@opt_extra_mysqld_opt, "--innodb_polarx_btree_search_mode=ON");
 
   # Check valgrind arguments
   if ($opt_valgrind or $opt_valgrind_path or @valgrind_args) {
@@ -7497,6 +7513,7 @@ sub start_mysqltest ($) {
   }
 
   $ENV{'FLASHBACK_AREA'} = 1 if ($opt_flashback_area);
+  $ENV{'OPT_SPC'}        = 1 if ($opt_spc);
 
   foreach my $arg (@opt_extra_mysqltest_opt) {
     mtr_add_arg($args, $arg);

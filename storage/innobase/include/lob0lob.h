@@ -578,7 +578,7 @@ the file, in case the file was somehow truncated in the crash.
 @param[in]      op              operation code
 @return DB_SUCCESS or DB_OUT_OF_FILE_SPACE */
 [[nodiscard]] dberr_t btr_store_big_rec_extern_fields(
-    trx_t *trx, btr_pcur_t *pcur, const upd_t *upd, ulint *offsets,
+    trx_t *trx, btr_pcur_t *pcur, const upd_t *upd, DSlice *dslc,
     const big_rec_t *big_rec_vec, mtr_t *btr_mtr, opcode op);
 
 /** Copies an externally stored field of a record to mem heap.
@@ -596,50 +596,49 @@ the file, in case the file was somehow truncated in the crash.
 @param[in]      is_rebuilt      true if rebuilt
 @return the field copied to heap, or NULL if the field is incomplete */
 byte *btr_rec_copy_externally_stored_field_func(
-    trx_t *trx, const dict_index_t *index, const rec_t *rec,
-    const ulint *offsets, const page_size_t &page_size, ulint no, ulint *len,
-    size_t *lob_version, IF_DEBUG(bool is_sdi, ) mem_heap_t *heap,
-    bool is_rebuilt);
+    trx_t *trx, const dict_index_t *index, const Slice *slc,
+    const page_size_t &page_size, ulint no, ulint *len, size_t *lob_version,
+    IF_DEBUG(bool is_sdi, ) mem_heap_t *heap, bool is_rebuilt);
 
 static inline byte *btr_rec_copy_externally_stored_field(
-    trx_t *trx, const dict_index_t *index, const rec_t *rec,
-    const ulint *offsets, const page_size_t &page_size, ulint no, ulint *len,
-    size_t *ver, bool is_sdi [[maybe_unused]], mem_heap_t *heap) {
+    trx_t *trx, const dict_index_t *index, const Slice *slc,
+    const page_size_t &page_size, ulint no, ulint *len, size_t *ver,
+    bool is_sdi [[maybe_unused]], mem_heap_t *heap) {
   return btr_rec_copy_externally_stored_field_func(
-      trx, index, rec, offsets, page_size, no, len, ver,
-      IF_DEBUG(is_sdi, ) heap, false);
+      trx, index, slc, page_size, no, len, ver, IF_DEBUG(is_sdi, ) heap, false);
 }
 
-/** Gets the offset of the pointer to the externally stored part of a field.
-@param[in]      index           Index
-@param[in]      offsets         array returned by rec_get_offsets()
-@param[in]      n               index of the external field
-@return offset of the pointer to the externally stored part */
-ulint btr_rec_get_field_ref_offs(const dict_index_t *index,
-                                 const ulint *offsets, ulint n);
+// /** Gets the offset of the pointer to the externally stored part of a field.
+// @param[in]      index           Index
+// @param[in]      offsets         array returned by rec_get_offsets()
+// @param[in]      n               index of the external field
+// @return offset of the pointer to the externally stored part */
+// ulint btr_rec_get_field_ref_offs(const dict_index_t *index, const Slice *slc,
+//                                  ulint n);
 
-/** Gets a pointer to the externally stored part of a field.
-@param[in] index index
-@param rec record
-@param offsets rec_get_offsets(rec)
-@param n index of the externally stored field
-@return pointer to the externally stored part */
-static inline const byte *btr_rec_get_field_ref(const dict_index_t *index,
-                                                const byte *rec,
-                                                const ulint *offsets, ulint n) {
-  return rec + lob::btr_rec_get_field_ref_offs(index, offsets, n);
-}
+// /** Gets a pointer to the externally stored part of a field.
+// @param[in] index index
+// @param rec record
+// @param offsets rec_get_offsets(rec)
+// @param n index of the externally stored field
+// @return pointer to the externally stored part */
+// static inline const byte *btr_rec_get_field_ref(const dict_index_t *index,
+//                                                 const byte *rec,
+//                                                 const Slice *slc, ulint n) {
+//   return rec + lob::btr_rec_get_field_ref_offs(index, slc, n);
+// }
 
-/** Gets a pointer to the externally stored part of a field.
-@param index record descriptor
-@param rec record
-@param offsets rec_get_offsets(rec)
-@param n index of the externally stored field
-@return pointer to the externally stored part */
-static inline byte *btr_rec_get_field_ref(const dict_index_t *index, byte *rec,
-                                          const ulint *offsets, ulint n) {
-  return rec + lob::btr_rec_get_field_ref_offs(index, offsets, n);
-}
+// /** Gets a pointer to the externally stored part of a field.
+// @param index record descriptor
+// @param rec record
+// @param offsets rec_get_offsets(rec)
+// @param n index of the externally stored field
+// @return pointer to the externally stored part */
+// static inline byte *btr_rec_get_field_ref(const dict_index_t *index, byte
+// *rec,
+//                                           const Slice *slc, ulint n) {
+//   return rec + lob::btr_rec_get_field_ref_offs(index, slc, n);
+// }
 
 /** Deallocate a buffer block that was reserved for a BLOB part.
 @param[in]      index   Index
@@ -657,8 +656,7 @@ class BtrContext {
       : m_mtr(nullptr),
         m_pcur(nullptr),
         m_index(nullptr),
-        m_rec(nullptr),
-        m_offsets(nullptr),
+        m_slc(nullptr),
         m_block(nullptr),
         m_op(OPCODE_UNKNOWN),
         m_btr_page_no(FIL_NULL) {}
@@ -668,43 +666,42 @@ class BtrContext {
       : m_mtr(mtr),
         m_pcur(nullptr),
         m_index(index),
-        m_rec(nullptr),
-        m_offsets(nullptr),
+        m_slc(nullptr),
         m_block(block),
         m_op(OPCODE_UNKNOWN),
         m_btr_page_no(FIL_NULL) {}
 
   /** Constructor **/
-  BtrContext(mtr_t *mtr, btr_pcur_t *pcur, dict_index_t *index, rec_t *rec,
-             ulint *offsets, buf_block_t *block)
+  BtrContext(mtr_t *mtr, btr_pcur_t *pcur, dict_index_t *index, Slice *slc,
+             buf_block_t *block)
       : m_mtr(mtr),
         m_pcur(pcur),
         m_index(index),
-        m_rec(rec),
-        m_offsets(offsets),
+        m_slc(slc),
         m_block(block),
         m_op(OPCODE_UNKNOWN),
         m_btr_page_no(FIL_NULL) {
     ut_ad(m_pcur == nullptr || rec_offs_validate());
-    ut_ad(m_block == nullptr || m_rec == nullptr ||
-          m_block->frame == page_align(m_rec));
-    ut_ad(m_pcur == nullptr || m_rec == m_pcur->get_rec());
+    ut_ad(m_block == nullptr || m_slc == nullptr ||
+          m_block->frame == page_align(m_slc->reg()));
+    ut_ad(m_pcur == nullptr ||
+          m_slc->is_positioned(m_pcur->get_rec(), m_index));
   }
 
   /** Constructor **/
-  BtrContext(mtr_t *mtr, btr_pcur_t *pcur, dict_index_t *index, rec_t *rec,
-             ulint *offsets, buf_block_t *block, opcode op)
+  BtrContext(mtr_t *mtr, btr_pcur_t *pcur, dict_index_t *index, Slice *slc,
+             buf_block_t *block, opcode op)
       : m_mtr(mtr),
         m_pcur(pcur),
         m_index(index),
-        m_rec(rec),
-        m_offsets(offsets),
+        m_slc(slc),
         m_block(block),
         m_op(op),
         m_btr_page_no(FIL_NULL) {
     ut_ad(m_pcur == nullptr || rec_offs_validate());
-    ut_ad(m_block->frame == page_align(m_rec));
-    ut_ad(m_pcur == nullptr || m_rec == m_pcur->get_rec());
+    ut_ad(m_block->frame == page_align(m_slc->reg()));
+    ut_ad(m_pcur == nullptr ||
+          m_slc->is_positioned(m_pcur->get_rec(), m_index));
   }
 
   /** Copy Constructor **/
@@ -712,8 +709,7 @@ class BtrContext {
       : m_mtr(other.m_mtr),
         m_pcur(other.m_pcur),
         m_index(other.m_index),
-        m_rec(other.m_rec),
-        m_offsets(other.m_offsets),
+        m_slc(other.m_slc),
         m_block(other.m_block),
         m_op(other.m_op),
         m_btr_page_no(other.m_btr_page_no) {}
@@ -732,9 +728,9 @@ class BtrContext {
     byte *data;
     ulint local_len;
 
-    data = const_cast<byte *>(
-        rec_get_nth_field(m_index, m_rec, m_offsets, i, &local_len));
-    ut_ad(rec_offs_nth_extern(m_index, m_offsets, i));
+    // data = rec_get_nth_field(m_index, m_slc->rec(), m_slc, i, &local_len);
+    data = m_slc->get_nth_field(m_index, i, &local_len);
+    ut_ad(rec_offs_nth_extern(m_index, m_slc->offsets(), i));
     ut_a(local_len >= BTR_EXTERN_FIELD_REF_SIZE);
 
     local_len -= BTR_EXTERN_FIELD_REF_SIZE;
@@ -746,8 +742,9 @@ class BtrContext {
     page_zip_des_t *page_zip = get_page_zip();
 
     if (page_zip) {
+      ut_ad(m_slc->contiguous());
       ref.set_owner(val, nullptr);
-      page_zip_write_blob_ptr(page_zip, m_rec, m_index, m_offsets, i, m_mtr);
+      page_zip_write_blob_ptr(page_zip, m_slc, m_index, i, m_mtr);
     } else {
       ref.set_owner(val, m_mtr);
     }
@@ -758,16 +755,17 @@ class BtrContext {
   removed: a not delete marked record always owns all its extern
   fields.*/
   void unmark_extern_fields() {
-    ut_ad(!rec_offs_comp(m_offsets) || !rec_get_node_ptr_flag(m_rec));
+    ut_ad(!rec_offs_comp(m_slc->offsets()) ||
+          !rec_get_node_ptr_flag(m_slc->rec()));
 
-    ulint n = rec_offs_n_fields(m_offsets);
+    ulint n = rec_offs_n_fields(m_slc->offsets());
 
-    if (!rec_offs_any_extern(m_offsets)) {
+    if (!rec_offs_any_extern(m_slc->offsets())) {
       return;
     }
 
     for (ulint i = 0; i < n; i++) {
-      if (rec_offs_nth_extern(m_index, m_offsets, i)) {
+      if (rec_offs_nth_extern(m_index, m_slc->offsets(), i)) {
         set_ownership_of_extern_field(i, true);
       }
     }
@@ -811,26 +809,30 @@ class BtrContext {
 
   /** Get the record offset within page of the clustered index record.
   @return the record offset. */
-  ulint get_rec_offset() const { return (page_offset(m_rec)); }
+  ulint get_rec_offset() const { return (page_offset(m_slc->reg())); }
 
   /** Check if there is a need to recalculate the context information.
   @return true if there is a need to recalculate, false otherwise. */
   bool need_recalc() const {
-    return ((m_pcur != nullptr) && (m_rec != m_pcur->get_rec()));
+    return ((m_pcur != nullptr) && (m_slc->rec() != m_pcur->get_rec()));
   }
 
   /** Get the clustered index record pointer.
   @return clustered index record pointer. */
-  rec_t *rec() const {
-    ut_ad(m_pcur == nullptr || m_rec == m_pcur->get_rec());
-    return (m_rec);
+  const rec_t *rec() const {
+    ut_ad(m_pcur == nullptr ||
+          m_slc->is_positioned(m_pcur->get_rec(), m_index));
+    return (m_slc ? m_slc->rec() : nullptr);
   }
 
   /** Get the LOB reference for the given field number.
   @param[in]    field_no        field number.
   @return LOB reference (aka external field reference).*/
   byte *get_field_ref(ulint field_no) const {
-    return (btr_rec_get_field_ref(m_index, m_rec, get_offsets(), field_no));
+    DSlice *dslc = dynamic_cast<DSlice *>(m_slc);
+    ut_a(dslc);
+    return dslc->get_lob_field_ref(field_no);
+    // return (btr_rec_get_field_ref(m_index, m_slc->rec(), m_slc, field_no));
   }
 
 #ifdef UNIV_DEBUG
@@ -840,10 +842,10 @@ class BtrContext {
   validation fails.
   @return true if valid */
   bool validate() const {
-    rec_offs_make_valid(rec(), index(), m_offsets);
+    // m_slc->make_valid(rec(), index());
 
     ut_ad(m_mtr->memo_contains_page_flagged(
-              m_rec, MTR_MEMO_PAGE_X_FIX | MTR_MEMO_PAGE_SX_FIX) ||
+              m_slc->rec(), MTR_MEMO_PAGE_X_FIX | MTR_MEMO_PAGE_SX_FIX) ||
           table()->is_intrinsic());
 
     ut_ad(mtr_memo_contains_flagged(m_mtr, dict_index_get_lock(index()),
@@ -858,12 +860,15 @@ class BtrContext {
   @return true if all blob references are valid.
   @return will not return if any blob reference is invalid. */
   bool are_all_blobrefs_valid() const {
-    for (ulint i = 0; i < rec_offs_n_fields(m_offsets); i++) {
-      if (!rec_offs_nth_extern(m_index, m_offsets, i)) {
+    for (ulint i = 0; i < rec_offs_n_fields(m_slc->offsets()); i++) {
+      if (!rec_offs_nth_extern(m_index, m_slc->offsets(), i)) {
         continue;
       }
 
-      byte *field_ref = btr_rec_get_field_ref(m_index, rec(), m_offsets, i);
+      // byte *field_ref = btr_rec_get_field_ref(m_index, rec(), m_slc, i);
+      DSlice *dslc = dynamic_cast<DSlice *>(m_slc);
+      ut_a(dslc);
+      byte *field_ref = dslc->get_lob_field_ref(i);
 
       ref_t blobref(field_ref);
 
@@ -887,7 +892,7 @@ class BtrContext {
   that contains the current clustered index record (m_rec).
   @return the page frame containing the clust rec. */
   const page_t *rec_frame() const {
-    ut_ad(m_block->frame == page_align(m_rec));
+    ut_ad(m_block->frame == page_align(m_slc->reg()));
     return (m_block->frame);
   }
 
@@ -921,7 +926,7 @@ class BtrContext {
                        // then does buf_fix_count--
   */
   void rec_block_fix() {
-    m_rec_offset = page_offset(m_rec);
+    m_rec_offset = page_offset(m_slc->reg());
     m_btr_page_no = page_get_page_no(buf_block_get_frame(m_block));
     buf_block_buf_fix_inc(m_block, UT_LOCATION_HERE);
   }
@@ -1009,7 +1014,7 @@ class BtrContext {
   /** Mark the nth field as externally stored.
   @param[in]    field_no        the field number. */
   void make_nth_extern(ulint field_no) {
-    rec_offs_make_nth_extern(m_index, m_offsets, field_no);
+    rec_offs_make_nth_extern(m_index, m_slc->offsets(), field_no);
   }
 
   /** Get the log mode of the btr mtr.
@@ -1024,13 +1029,13 @@ class BtrContext {
 
   /** Get the record offsets array.
   @return the record offsets array. */
-  ulint *get_offsets() const { return (m_offsets); }
+  Slice *slc() { return (m_slc); }
 
   /** Validate the record offsets array.
   @return true if validation succeeds, false otherwise. */
   bool rec_offs_validate() const {
-    if (m_rec != nullptr) {
-      ut_ad(::rec_offs_validate(m_rec, m_index, m_offsets));
+    if (m_slc != nullptr) {
+      ut_ad(m_slc->is_positioned(m_index));
     }
     return (true);
   }
@@ -1058,11 +1063,9 @@ class BtrContext {
   cursor. */
   void recalc() {
     m_block = m_pcur->get_block();
-    m_rec = m_pcur->get_rec();
+    m_slc->store_position(m_pcur->get_reg(), index());
     m_btr_page_no = page_get_page_no(buf_block_get_frame(m_block));
-    m_rec_offset = page_offset(m_rec);
-
-    rec_offs_make_valid(rec(), index(), m_offsets);
+    m_rec_offset = page_offset(m_slc->reg());
   }
 
   /** Write a blob reference of a field into a clustered index record
@@ -1071,8 +1074,7 @@ class BtrContext {
   @param[in]  field_no  BLOB field number
   @param[in]  mtr       Mini-transaction to update blob page. */
   void zblob_write_blobref(ulint field_no, mtr_t *mtr) {
-    page_zip_write_blob_ptr(get_page_zip(), m_rec, index(), m_offsets, field_no,
-                            mtr);
+    page_zip_write_blob_ptr(get_page_zip(), m_slc, index(), field_no, mtr);
   }
 
   /** The btr mtr that is holding the latch on the B-tree index page
@@ -1082,8 +1084,9 @@ class BtrContext {
   /** Persistent cursor positioned on the clustered index record.*/
   btr_pcur_t *m_pcur;
   dict_index_t *m_index;
-  rec_t *m_rec;
-  ulint *m_offsets;
+  // rec_t *m_rec;
+  // ulint *m_offsets;
+  Slice *m_slc;
   buf_block_t *m_block;
   opcode m_op;
 
@@ -1414,7 +1417,7 @@ struct DeleteContext : public BtrContext {
   }
 
   bool is_delete_marked() const {
-    rec_t *clust_rec = rec();
+    const rec_t *clust_rec = rec();
     if (clust_rec == nullptr) {
       return (true);
     }
@@ -1425,10 +1428,13 @@ struct DeleteContext : public BtrContext {
   /** Validate the LOB reference object.
   @return true if valid, false otherwise. */
   bool validate_blobref() const {
-    rec_t *clust_rec = rec();
+    const rec_t *clust_rec = rec();
     if (clust_rec != nullptr) {
-      const byte *v2 =
-          btr_rec_get_field_ref(m_index, clust_rec, get_offsets(), m_field_no);
+      // const byte *v2 =
+      //     btr_rec_get_field_ref(m_index, clust_rec, m_slc, m_field_no);
+      const DSlice *dslc = dynamic_cast<const DSlice *>(m_slc);
+      ut_a(dslc);
+      const byte *v2 = dslc->get_lob_field_ref(m_field_no);
 
       ut_ad(m_blobref.is_equal(v2));
     }
@@ -1605,8 +1611,7 @@ static inline byte *btr_copy_externally_stored_field(
 @param[in]      rec     record
 @param[in]      offsets array returned by rec_get_offsets()
 @return externally stored part, in units of a database page */
-ulint btr_rec_get_externally_stored_len(const dict_index_t *index,
-                                        const rec_t *rec, const ulint *offsets);
+ulint btr_rec_get_externally_stored_len(const Slice *slc);
 
 /** Purge an LOB (either of compressed or uncompressed).
 @param[in]      ctx             the delete operation context information.
@@ -1675,8 +1680,7 @@ valid space_id in it.
 @param[in]    rec     the clust_rec in which the LOB references are checked.
 @param[in]    offsets the field offsets of the given rec.
 @return true if LOB references have valid space_id, false otherwise. */
-bool rec_check_lobref_space_id(dict_index_t *index, const rec_t *rec,
-                               const ulint *offsets);
+bool rec_check_lobref_space_id(dict_index_t *index, const Slice *slc);
 #endif /* UNIV_DEBUG */
 
 /** Mark an LOB that it is not partially updatable anymore.

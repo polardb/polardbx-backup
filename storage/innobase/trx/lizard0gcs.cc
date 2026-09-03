@@ -36,6 +36,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "trx0sys.h"
 #include "trx0trx.h"
 #include "trx0roll.h"
+#include "clone0clone.h"
 
 #include "lizard0dict.h"
 #include "lizard0fil.h"
@@ -81,8 +82,8 @@ void gcs_init() {
   /** Placement new UTC object  */
   new (&(gcs->utc)) UTC();
 
-  /** Placement new cvision object  */
-  new (&(gcs->cvision)) CVision(VISION_CONTAINER_N_LISTS);
+  /** Placement new mvcc object  */
+  new (&(gcs->mvcc)) MVCC(MVCC_N_LISTS);
 
   /** Placement new csnapshot object */
   new (&(gcs->csnapshot))
@@ -239,11 +240,11 @@ commit_mark_t gcs_t::new_commit(trx_t *trx, mtr_t *mtr) {
 
   /** add to gcs->serialisation_list_scn */
 
-  /** 2. generate utc time. */
-  utc_t commit_us = utc.new_us(trx);
-
-  /** 3. generate gcn number. */
+  /** 2. generate gcn number. */
   gcn_tuple_t commit_gcn = gcn.new_commit_gcn(xa_gcn, trx, mtr);
+
+  /** 3. generate utc time. */
+  utc_t commit_us = utc.new_us(trx);
 
   ut_ad(trx->txn_desc.is_cmmt_committed());
   ut_ad(!trx->txn_desc.is_slot_committed());
@@ -255,6 +256,23 @@ commit_mark_t gcs_t::new_commit(trx_t *trx, mtr_t *mtr) {
 #endif
 
   return {commit_scn, commit_us, commit_gcn.gcn, commit_gcn.csr};
+}
+
+/** Task a global commit system snapshot. */
+commit_snap_t gcs_t::new_snapshot() {
+  commit_snap_t snap;
+
+  /** Step 1: Get least active tid. */
+  snap.up_limit_tid = tid.load_min_active_tid();
+  /** Step 2: Get utc. */
+  snap.utc_sec = ut_time_system_us() / 1000000;
+  /** Step 3. Generate new scn. */
+  snap.scn = scn.new_scn();
+  /** Step 4. Get gcn. */
+  snap.gcn = gcn.load_gcn();
+
+  csnapshot.push(snap);
+  return snap;
 }
 
 /**
@@ -278,7 +296,7 @@ void gcs_close() {
     gcs->gcn.~GCN();
     gcs->utc.~UTC();
 
-    gcs->cvision.~CVision();
+    gcs->mvcc.~MVCC();
 
     gcs->csnapshot.~CSnapshot();
 
@@ -391,14 +409,14 @@ static void gcs_create_sysf(mtr_t *mtr) {
 
   hdr = gcs_sysf_get(mtr);
 
-  /* The scan number is counting from SCN_RESERVERD_MAX */
-  mach_write_to_8(hdr + GCS_DATA_SCN, SCN_RESERVERD_MAX);
+  /* The scn number is counting from SCN_INSTALL_VALUE */
+  mach_write_to_8(hdr + GCS_DATA_SCN, SCN::SCN_INSTALL_VALUE);
 
   /** The global commit number initial value */
-  mach_write_to_8(hdr + GCS_DATA_GCN, GCN_INITIAL);
+  mach_write_to_8(hdr + GCS_DATA_GCN, GCN::GCN_INSTALL_VALUE);
 
   /** The max GCN number whose transaction has been purged */
-  mach_write_to_8(hdr + GCS_DATA_PURGE_GCN, GCN_INITIAL);
+  mach_write_to_8(hdr + GCS_DATA_PURGE_GCN, GCN::GCN_INSTALL_VALUE);
 
   ptr = hdr + GCS_DATA_NOT_USED;
 
@@ -427,9 +445,43 @@ void gcs_create_sys_pages() {
   @param[in]		the transaction to assign vision
 */
 void gcs_vision_open(trx_t *trx) {
-  ut_ad(gcs->cvision.inited());
+  Vision *vision = nullptr;
   ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
-  gcs->cvision.vision_open(trx);
+
+  vision = &trx->vision;
+  gcs->mvcc.vision_open(vision, trx->id);
+
+  /* Cache min active tid. */
+  trx->min_active_tid.store(vision->up_limit_tid(), std::memory_order_relaxed);
+
+  /** Verify commit snapshot module correctness. */
+  if (srv_vision_use_commit_snapshot_debug) {
+    komodo::Snapshot_scn_vision v(vision->snapshot_scn(), 0);
+    vision->set_up_limit_tid(
+        gcs_search_up_limit_tid<komodo::Snapshot_scn_vision>(&v));
+  }
+}
+
+void gcs_shadow_view_open(trx_t *trx) {
+  Shadow_view *shadow = nullptr;
+  Vision *vision = nullptr;
+  ut_ad(trx->id != TRX_ID_MAX);
+  ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
+
+  shadow = &trx->shadow_view;
+  vision = shadow->vision();
+
+  /** 1. Get SCN and block purge */
+  gcs->mvcc.vision_open(vision, trx->id);
+
+  /** 2. Get GCN */
+  shadow->set_gcn(gcs_load_gcn());
+
+  /** 3. Get up_limit_tid */
+  komodo::Snapshot_automatic_gcn_vision tmp(shadow->gcn(),
+                                            vision->snapshot_scn());
+  shadow->set_up_limit_tid(
+      gcs_search_up_limit_tid<komodo::Snapshot_gcn_vision>(&tmp));
 }
 
 /**
@@ -437,10 +489,15 @@ void gcs_vision_open(trx_t *trx) {
 
   @param[in]		the element will be released
 */
-void gcs_vision_release(Vision *vision) {
-  ut_ad(gcs->cvision.inited());
+void gcs_vision_release(Vision *vision) { gcs->mvcc.vision_release(vision); }
 
-  gcs->cvision.vision_release(vision);
+void gcs_shadow_view_release(Shadow_view *shadow) {
+  Vision *vision = nullptr;
+  vision = shadow->vision();
+  ut_ad(vision != nullptr);
+
+  gcs->mvcc.vision_release(vision);
+  shadow->reset();
 }
 
 /**
@@ -448,11 +505,80 @@ void gcs_vision_release(Vision *vision) {
 
   @param[out]		the earliest entry undestructed element
 */
-void gcs_clone_oldest_vision(Vision *vision IF_DEBUG(, bool enable_traverse)) {
-  ut_ad(gcs->cvision.inited());
+void gcs_clone_oldest_vision(cycle_vision_t *cvision) {
+  Vision *vision = nullptr;
+  scn_t min_active_scn = 0;
+  scn_t oldest_scn = 0;
+
+  ut_ad(gcs->mvcc.inited());
   ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
 
-  gcs->cvision.clone_oldest_vision(vision IF_DEBUG(, enable_traverse));
+  vision = cvision->vision();
+
+  /** S1: acquire min active scn. */
+#ifdef UNIV_DEBUG
+  min_active_scn = gcs->scn.traverse_min_active_scn();
+#else
+  min_active_scn = gcs->scn.load_min_active_scn();
+  if (cvision->limit().scn >= min_active_scn) {
+    min_active_scn = gcs->scn.traverse_min_active_scn();
+  }
+#endif
+
+  commit_order_t limit = {min_active_scn, (utc_t)ut_time_system_us(),
+                         gcs_load_gcn()};
+  cvision->set_limit(limit);
+
+  /** S2: acquire oldest vision. */
+  oldest_scn = gcs->mvcc.clone_oldest_vision();
+
+  /** Difference with purge vision:
+   *
+   * 1. min safe is unnecessary since cycle didn't use min-heap.
+   *
+   * 2. gtid is protected by update undo. so ignore it.
+   * */
+  vision->set_snapshot_scn(oldest_scn);
+}
+
+/**
+  Get the earliest undestructed element.
+
+  @param[out]		the earliest entry undestructed element
+*/
+void gcs_clone_oldest_vision(purge_vision_t *pvision) {
+  Vision *vision = nullptr;
+  scn_t min_safe_scn = 0;
+  scn_t oldest_scn = 0;
+  scn_t gtid_oldest_trxscn = 0;
+  ut_ad(gcs->mvcc.inited());
+  ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
+
+  vision = pvision->vision();
+
+  /** S1: acquire min safe scn. */
+#ifdef UNIV_DEBUG
+  min_safe_scn = gcs_traverse_min_safe_scn();
+#else
+  min_safe_scn = gcs_load_min_safe_scn();
+  /** More accurate if few transaction. */
+  if (pvision->safe_scn() >= min_safe_scn) {
+    min_safe_scn = gcs_traverse_min_safe_scn();
+  }
+#endif
+  /** Save scn for min-heap pop safely. */
+  pvision->set_safe_scn(min_safe_scn);
+
+  /** S2: acquire oldest vision */
+  oldest_scn = gcs->mvcc.clone_oldest_vision();
+
+  /** S3: Block purging transaction till GTID is persisted. */
+  auto &gtid_persistor = clone_sys->get_gtid_persistor();
+  gtid_oldest_trxscn = gtid_persistor.get_oldest_trx_scn();
+
+  /** Save oldest as vision snapshot scn. */
+  oldest_scn = std::min(oldest_scn, gtid_oldest_trxscn);
+  vision->set_snapshot_scn(std::min(min_safe_scn, oldest_scn));
 }
 
 /**
@@ -460,11 +586,11 @@ void gcs_clone_oldest_vision(Vision *vision IF_DEBUG(, bool enable_traverse)) {
 
   @retval       total size of all active vision
 */
-ulint gcs_vision_container_size() {
-  ut_ad(gcs->cvision.inited());
+ulint gcs_mvcc_size() {
+  ut_ad(gcs->mvcc.inited());
   ut_ad(trx_sys == nullptr || !trx_sys_mutex_own());
 
-  return gcs->cvision.size();
+  return gcs->mvcc.size();
 }
 
 }  // namespace lizard

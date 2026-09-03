@@ -34,7 +34,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "lizard0btr0cur.h"
 #include "lizard0cleanout.h"
 #include "lizard0cleanout0safe.h"
-#include "lizard0erase.h"
+#include "lizard0trx0erase.h"
 #include "lizard0row.h"
 #include "lizard0undo.h"
 #include "lizard0txn0rec0types.h"
@@ -47,9 +47,9 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "row0row.h"
 
 /** Construct txn attributes from rec offsets. */
-txn_rec_t::txn_rec_t(const rec_t *rec, const dict_index_t *index,
-                     const ulint *offsets, const txn_layout_t &layout) {
-  lizard::row_get_txn_rec(rec, index, offsets, layout, this);
+txn_rec_t::txn_rec_t(const Slice *slc, const dict_index_t *index,
+                     const txn_layout_t &layout) {
+  lizard::row_get_txn_rec(slc, index, layout, this);
 }
 
 void txn_rec_t::copy_from_txn_desc(const trx_t *trx) {
@@ -277,17 +277,18 @@ void txn_rec_execute_when_query(txn_rec_t *txn_rec, const txn_layout_t &layout,
   @param[in/out]  block     buffer block of the record
   @param[in/out]  mtr       mini-transaction
 */
-void txn_rec_cleanout_when_modify(const trx_id_t trx_id, rec_t *rec,
+void txn_rec_cleanout_when_modify(const trx_id_t trx_id, Slice *slc,
                                   const dict_index_t *index,
-                                  const ulint *offsets,
                                   const txn_layout_t &layout,
                                   const buf_block_t *block, mtr_t *mtr) {
   trx_id_t rec_id;
   bool cleanout = false;
 
   ut_ad(trx_id > 0);
+  ut_ad(slc->is_positioned(index));
+  ut_ad(slc->contiguous());
 
-  rec_id = row_get_rec_trx_id(rec, index, offsets);
+  rec_id = row_get_rec_trx_id(slc, index);
 
   if (trx_id == rec_id) {
     /* update a exist row which has been modified by
@@ -296,12 +297,12 @@ void txn_rec_cleanout_when_modify(const trx_id_t trx_id, rec_t *rec,
   }
 
   /** scn must be consistent with the undo_ptr */
-  assert_row_txn_is_valid(rec, index, offsets, layout);
+  assert_row_txn_is_valid(slc, index, layout);
 
   ut_ad(index->is_clustered() || index->is_panda());
   ut_ad(!index->table->is_intrinsic());
 
-  txn_rec_t rec_txn(rec, index, offsets, layout);
+  txn_rec_t rec_txn(slc, index, layout);
 
   /** lookup the scn by UBA address */
   cleanout = txn_rec_cleanout_state(&rec_txn, Cache_hint::KEEP_OLD);
@@ -312,21 +313,21 @@ void txn_rec_cleanout_when_modify(const trx_id_t trx_id, rec_t *rec,
     switch (layout) {
       case TL_CLOVER:
         row_upd_rec_clover_fields_in_cleanout(
-            const_cast<rec_t *>(rec),
-            const_cast<page_zip_des_t *>(buf_block_get_page_zip(block)), index,
-            offsets, &rec_txn);
+            slc, const_cast<page_zip_des_t *>(buf_block_get_page_zip(block)),
+            index, &rec_txn);
         /** Write redo log */
         if (opt_cleanout_write_redo)
-          btr_cur_upd_clover_fields_clust_rec_log(rec, index, &rec_txn, mtr);
+          btr_cur_upd_clover_fields_clust_rec_log(slc->rec(), index, &rec_txn,
+                                                  mtr);
         break;
       case TL_BAMBOO:
         row_upd_rec_bamboo_fields_in_cleanout(
-            const_cast<rec_t *>(rec),
-            const_cast<page_zip_des_t *>(buf_block_get_page_zip(block)), index,
-            offsets, &rec_txn);
+            slc, const_cast<page_zip_des_t *>(buf_block_get_page_zip(block)),
+            index, &rec_txn);
         /** Write redo log */
         if (opt_cleanout_write_redo)
-          btr_cur_upd_bamboo_fields_sec_rec_log(rec, index, &rec_txn, mtr);
+          btr_cur_upd_bamboo_fields_sec_rec_log(slc->rec(), index, &rec_txn,
+                                                mtr);
         break;
       default:
         ut_error;
@@ -470,14 +471,27 @@ static void txn_rec_cleanout_when_hit(txn_rec_t *txn_rec,
 bool txn_rec_try_see(txn_rec_t *txn_rec, const txn_layout_t &layout,
                      const Vision *vision, cleanout_ctx_t &cctx) {
   bool see = false;
-  trx_id_t trx_id;
+  trx_id_t rec_tid;
 
-  trx_id = txn_rec->trx_id;
-  ut_ad(trx_id > 0 && trx_id < TRX_ID_MAX);
+  rec_tid = txn_rec->trx_id;
+  ut_ad(rec_tid > 0 && rec_tid < TRX_ID_MAX);
 
-  see = vision->sees(trx_id);
+  // See modification myself.
+  if (rec_tid == vision->creator_trx_id()) {
+    return true;
+  }
 
-  if (see && txn_rec->is_active() && cctx.is_usable()) {
+  /** see txn_rec_execute_when_query */
+  if (cctx.qc_level() == QC_ALL) {
+    return false;
+  }
+
+  see = vision->sees(rec_tid);
+
+  ut_ad(cctx.qc_level() == QC_NONE || cctx.qc_level() == QC_NO_SLOT);
+
+  if (see && txn_rec->is_active() && cctx.is_usable() &&
+      cctx.qc_level() == QC_NO_SLOT) {
     txn_rec_cleanout_when_hit(txn_rec, layout, cctx);
   }
 

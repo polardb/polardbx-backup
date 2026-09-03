@@ -30,11 +30,12 @@ this program; if not, write to the Free Software Foundation, Inc.,
  Created 2020-03-19 by Jianwei.zhao
  *******************************************************/
 
+#include "data0data.h"
 #include "dict0dd.h"
 #include "dict0mem.h"
 #include "lizard0data0types.h"
 #include "lizard0undo.h"
-#include "data0data.h"
+#include "my_dbug.h"
 #include "row0mysql.h"
 
 #include "lizard0dict.h"
@@ -48,7 +49,42 @@ this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "sql/sql_class.h"
 
+/** Interpret index record (special for mysql.innodb_dynamic_metadata).
+ *
+ * @param[in]		record
+ * @param[in]		index
+ * @param[in]		offsets size to allocate.
+ * @param[in]		index fields.
+ *
+ * @retval		contigous record slice. (only for special table). */
+DSlice *DD_slice_ctx::get_offsets(creg_t reg, const dict_index_t *index,
+                                  ulint n_alloc, ulint n_fields) {
+  ut_ad(!rec_get_spc_flag(reg.rec, index));
+  ut_ad(n_alloc >= n_fields);
+
+  if (UNIV_UNLIKELY(rec_offs_get_n_alloc(m_offsets) < n_alloc)) {
+    if (UNIV_LIKELY(!m_heap)) {
+      m_heap = mem_heap_create(n_alloc * sizeof(ulint), UT_LOCATION_HERE);
+    }
+    m_offsets =
+        static_cast<ulint *>(mem_heap_alloc(m_heap, n_alloc * sizeof(ulint)));
+    rec_offs_set_n_alloc(m_offsets, n_alloc);
+  }
+  rec_offs_set_n_fields(m_offsets, n_fields);
+
+  rec_init_offsets_comp_ordinary(reg.rec, false, index, m_offsets);
+
+  m_dslc.set_offsets(reg, m_offsets, index);
+  return &m_dslc;
+}
+
+
 namespace lizard {
+
+#ifdef UNIV_DEBUG
+/** Debug pd_capacity value. */
+ulint dbug_pd_capacity = ULINT_MAX;
+#endif /* UNIV_DEBUG */
 
 /** The space name of lizard */
 const char *dict_lizard::s_lizard_space_name = "innodb_lizard";
@@ -78,6 +114,9 @@ static_assert(DATA_UNDO_PTR_LEN == 8, "DATA_UNDO_PTR_LEN != 8");
 
 static_assert(DATA_GCN_ID == 5, "DATA_GCN_ID != 5");
 static_assert(DATA_GCN_ID_LEN == 8, "DATA_GCN_ID_LEN != 8");
+
+/** Space ID to mark SPC index as corrupt. SPACE_UNKNOWN means disabled. */
+ulong srv_mark_corrupt_spc_by_space_id = SPACE_UNKNOWN;
 
 /**
   Add the SCN and UBA column into dict_table_t, for example:
@@ -127,7 +166,7 @@ dberr_t dd_index_init_txn_desc(dict_index_t *index, trx_t *trx) {
   be written to dict tables. */
   if (!index->table->is_temporary()) {
     mutex_enter(&trx->undo_mutex);
-    err = trx_always_assign_txn_undo(trx);
+    err = trx_always_assign_txn_slot(trx);
     mutex_exit(&trx->undo_mutex);
 
     if (err == DB_SUCCESS) {
@@ -277,17 +316,17 @@ static void dict_index_add_panda_cols(dict_index_t *index,
   dict_index_add_col(index, table, table->get_sys_col(DATA_UNDO_PTR), 0, true);
 }
 
-static void dict_index_add_sec_transactional_cols(
-    dict_index_t *new_index, const dict_index_t *index,
-    const dict_table_t *table, page_type_t expected_page_type) {
-  switch (expected_page_type) {
-    case FIL_PAGE_INDEX_PANDA:
-      return dict_index_add_panda_cols(new_index, table);
-    case FIL_PAGE_TYPE_UNUSED:
-      break;
-    default:
-      ut_a(0);
-  }
+void dict_index_add_stored_tcol(dict_index_t *index,
+                                const dict_table_t *table) {
+  ut_ad(!index->is_clustered());
+  ut_ad(index->n_s_tfields == 0);
+  ut_ad(!dict_index_is_unique(index));
+  ut_ad(!(index->type & DICT_SDI) && !dict_index_is_spatial(index));
+  ut_ad(!table->is_intrinsic());
+
+  /* Add TRX_ID field. */
+  dict_index_add_col(index, table, table->get_sys_col(DATA_TRX_ID), 0, true);
+  index->n_s_tfields = 1;
 }
 
 /** Add extra functional columns in secondary index following PK Columns.
@@ -303,9 +342,57 @@ void dict_index_add_sec_functional_cols(dict_index_t *new_index,
                                         page_type_t expected_page_type) {
   /* Add gpp fields for sec index. */
   dict_index_add_stored_gcol(new_index, index, table);
-  /* Add transactional fields for sec index */
-  dict_index_add_sec_transactional_cols(new_index, index, table,
-                                        expected_page_type);
+
+  switch (expected_page_type) {
+    case FIL_PAGE_INDEX_PANDA:
+      /* Add transactional fields for panda index */
+      dict_index_add_panda_cols(new_index, table);
+      break;
+    case FIL_PAGE_INDEX_HIPPO:
+      /* Add tid for hippo index. */
+      dict_index_add_stored_tcol(new_index, table);
+      break;
+    case FIL_PAGE_TYPE_UNUSED:
+    case FIL_PAGE_INDEX_SPC:
+      break;
+    default:
+      ut_a(0);
+  }
+}
+
+uint16_t dict_index_determine_pd_capacity(const dict_index_t *index) {
+  return dict_index_determine_pd_capacity_low(index, true);
+}
+uint16_t dict_index_determine_pd_capacity_low(const dict_index_t *index,
+                                              bool strict) {
+  if (strict && !index->is_spc()) return 0;
+  dict_table_t *table = index->table;
+  /* maximum allowed size of a record on a leaf page */
+  size_t page_rec_max;
+  /* maximum allowed size of a node pointer record */
+  size_t page_ptr_max;
+  get_permissible_max_size(table, index, page_rec_max, page_ptr_max);
+  size_t rec_max_size;
+  bool too_big = dict_index_validate_max_rec_size(
+      table, index, false, page_rec_max, page_ptr_max, rec_max_size);
+  ut_a(!too_big);
+
+  int32_t capacity = page_get_free_space_of_empty(true) - rec_max_size * 2 -
+                     500 /* hardcode a safety margin */;
+  ut_a(capacity > 2000);
+
+#ifdef UNIV_DEBUG
+  if (DBUG_EVALUATE_IF("set_pd_capacity_specified", true, false)) {
+    capacity = dbug_pd_capacity;
+  }
+
+  DBUG_EXECUTE_IF("set_pd_capacity_random", {
+    std::srand(time(0));
+    capacity = (std::rand() % capacity);
+  });
+#endif
+
+  return capacity;
 }
 
 void dd_fill_dict_index_format(const komodo::Index_policy &index_policy,
@@ -343,7 +430,17 @@ void dd_fill_dict_index_format(const komodo::Index_policy &index_policy,
     case FIL_PAGE_INDEX_PANDA:
       ut_ad(!index->is_clustered());
       ut_ad(dict_index_is_unique(index));
-      [[fallthrough]];
+      break;
+    case FIL_PAGE_INDEX_HIPPO:
+      ut_ad(!index->is_clustered());
+      break;
+    case FIL_PAGE_INDEX_SPC:
+      ut_ad(!dict_index_is_unique(index));
+      ut_ad(dict_table_is_comp(table));
+      ut_ad(!table->is_compressed());
+      ut_ad(!table->is_temporary());
+      ut_ad(!table->is_intrinsic());
+      break;
     case FIL_PAGE_TYPE_UNUSED:
       break;
     default:
@@ -560,6 +657,17 @@ page_type_t dd_index_get_page_type(const dict_index_t *index,
   }
 
   return page_type;
+}
+
+uint16_t dd_index_get_pd_capacity(const dict_index_t *index,
+                                  const dd::Properties &se_private_data) {
+  uint16_t pd_capacity = 0;
+  const char *key;
+  key = dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY];
+  if (se_private_data.exists(key)) {
+    se_private_data.get(key, &pd_capacity);
+  }
+  return pd_capacity;
 }
 
 #if defined UNIV_DEBUG || defined LIZARD_DEBUG
@@ -785,6 +893,42 @@ static bool dict_index_check_panda(const dict_index_t *index) {
   return true;
 }
 
+/** Check hippo index structure
+ *
+ * @param[in]	index
+ *
+ * @retval	true	valid
+ * */
+static bool dict_index_check_hippo(const dict_index_t *index) {
+  dict_field_t *field;
+  dict_col_t *col;
+  const char *col_name;
+  size_t trx_id_pos;
+
+  ut_a(index->is_hippo());
+  ut_a(!index->is_clustered());
+
+  /** [trx_id] for non-temporary table. */
+  if (!index->table->is_temporary()) {
+    trx_id_pos =
+        dict_index_get_n_unique_in_tree(index) + (index->is_gstored() ? 1 : 0);
+
+    /* trx_id */
+    field = index->get_field(trx_id_pos);
+    col = field->col;
+    col_name = index->table->get_col_name(col->ind);
+    ut_a(col == index->table->get_sys_col(DATA_TRX_ID));
+    ut_a(strcmp(col_name, "DB_TRX_ID") == 0);
+
+    ut_a(trx_id_pos + 1 == dict_index_get_n_fields(index));
+  } else {
+    /** We didn't allow hippo index on temporary table. */
+    ut_a(0);
+    return false;
+  }
+  return true;
+}
+
 /**
   Check the dict_incex object
 
@@ -816,6 +960,8 @@ bool lizard_dict_index_check(const dict_index_t *index, bool check_table) {
     return dict_index_check_clust(index);
   } else if (is_panda) {
     return dict_index_check_panda(index);
+  } else if (index->is_hippo()) {
+    return dict_index_check_hippo(index);
   } else {
     for (size_t i = 0; i < index->n_def; i++) {
       field = index->get_field(i);
@@ -862,4 +1008,8 @@ bool validate_dd_index_format_match(const dd::Properties &options,
 }
 
 #endif /* UNIV_DEBUG || LIZARD_DEBUG define */
+
+
+
+
 }  // namespace lizard

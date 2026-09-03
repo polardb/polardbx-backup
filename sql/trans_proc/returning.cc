@@ -54,7 +54,7 @@ Proc *Trans_proc_returning::instance() {
 /**
   Evoke the sql_cmd object for returning() proc.
 */
-Sql_cmd *Trans_proc_returning::evoke_cmd(THD *thd,
+Sql_cmd *Trans_proc_returning::invoke_cmd(THD *thd,
                                          mem_root_deque<Item *> *list) const {
   return new (thd->mem_root) Sql_cmd_type(thd, list, this);
 }

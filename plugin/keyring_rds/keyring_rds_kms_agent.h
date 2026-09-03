@@ -28,6 +28,8 @@ namespace keyring_rds {
 /** KMS agent local command */
 extern char *kms_agent_cmd;
 
+extern bool validate_cached_key;
+
 /** Local command execution timeout */
 extern int cmd_timeout_sec;
 

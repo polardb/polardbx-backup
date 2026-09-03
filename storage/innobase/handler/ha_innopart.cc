@@ -2214,6 +2214,18 @@ int ha_innopart::rnd_pos(uchar *buf, uchar *pos) {
   return error;
 }
 
+/** Fetches a row from the table based on a row reference with guess mode.
+@param[out]     buf     Returns the row in this buffer, in MySQL format.
+@param[in]      pos     Position, given as primary key value or DB_ROW_ID
+(if no primary key) of the row in MySQL format.  The length of data in pos has
+to be ref_length.
+@param[in]      gmode   Guess mode for position guessing.
+@return 0, HA_ERR_KEY_NOT_FOUND or error code. */
+int ha_innopart::guess_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) {
+  (void)gmode;
+  return rnd_pos(buf, pos);
+}
+
 /** Return position for cursor in last used partition.
 Stores a reference to the current row to 'ref' field of the handle. Note
 that in the case where we have generated the clustered index for the
@@ -2628,6 +2640,19 @@ int ha_innopart::create(const char *name, TABLE *form,
     create_info->tablespace = table_level_tablespace_name;
   }
 
+  if (!error && thd_sql_recycle_command(thd) &&
+      dd_table_has_instant_cols(*table_def)) {
+    for (dd::Partition *dd_part : *table_def->leaf_partitions()) {
+      if (dd_part_has_instant_cols(*dd_part)) {
+        dd_clear_instant_part(*dd_part);
+      }
+    }
+
+    if (dd_clear_instant_table(*table_def, true, true) != DB_SUCCESS) {
+      error = HA_ERR_GENERIC;
+    }
+  }
+
   create_info->data_file_name = nullptr;
   create_info->index_file_name = nullptr;
   create_info->tablespace = nullptr;
@@ -2827,6 +2852,8 @@ int ha_innopart::set_dd_discard_attribute(dd::Table *table_def, bool discard) {
       dd::Properties &p = dd_index->se_private_data();
       p.set(dd_index_key_strings[DD_INDEX_ROOT], index->page_no());
       p.set(dd_index_key_strings[DD_INDEX_PAGE_TYPE], index->page_type());
+      p.set(dd_index_key_strings[DD_INDEX_PAGE_DICT_CAPACITY],
+            index->pd_capacity);
       p.set(dd_index_key_strings[DD_TABLE_ID], table->id);
     }
   }
@@ -3080,7 +3107,7 @@ int ha_innopart::truncate_impl(const char *name, TABLE *form,
       }
     }
 
-    if (dd_clear_instant_table(*table_def, true) != DB_SUCCESS) {
+    if (dd_clear_instant_table(*table_def, true, false) != DB_SUCCESS) {
       error = HA_ERR_GENERIC;
     }
   }
@@ -3181,11 +3208,11 @@ int ha_innopart::truncate_partition_low(dd::Table *dd_table) {
   if (is_instant || is_versioned) {
     if (truncate_all) {
       ut_ad(!dd_table_part_has_instant_cols(*dd_table));
-      dd_clear_instant_table(*dd_table, is_versioned);
+      dd_clear_instant_table(*dd_table, is_versioned, false);
     } else {
       if (is_instant && !dd_table_part_has_instant_cols(*dd_table)) {
         /* Not all partition truncate. Don't clear the versioned metadata. */
-        if (dd_clear_instant_table(*dd_table, false) != DB_SUCCESS) {
+        if (dd_clear_instant_table(*dd_table, false, false) != DB_SUCCESS) {
           error = HA_ERR_GENERIC;
         }
       }
@@ -4223,7 +4250,7 @@ int ha_innopart::rnd_pos_by_record(uchar *record) {
   }
 
   position(record);
-  error = handler::ha_rnd_pos(record, ref);
+  error = handler::ha_rnd_pos(record, ref, komodo::GM_NONE);
 err:
   rnd_end_in_part(m_last_part, false);
   return error;

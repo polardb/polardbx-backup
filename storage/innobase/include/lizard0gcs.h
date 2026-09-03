@@ -32,22 +32,24 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #ifndef lizard0gcs_h
 #define lizard0gcs_h
 
+#include "univ.i"
+
 #include "fsp0types.h"
 #include "trx0sys.h"
 #include "trx0types.h"
 
-#include "lizard0gcs0clean.h"
-#include "lizard0gcs0snapshot.h"
 #include "lizard0cmmt0cache.h"
-#include "lizard0gcs0read.h"
 #include "lizard0gcs0cache.h"
-
+#include "lizard0gcs0clean.h"
 #include "lizard0gcs0gcn.h"
+#include "lizard0gcs0read.h"
 #include "lizard0gcs0scn.h"
+#include "lizard0gcs0snapshot.h"
 #include "lizard0gcs0tid.h"
 #include "lizard0gcs0utc.h"
 #include "lizard0log.h"
-#include "univ.i"
+#include "lizard0trx0cycle.h"
+#include "lizard0trx0purge.h"
 
 struct mtr_t;
 
@@ -90,6 +92,9 @@ typedef byte gcs_sysf_t;
 #define GCS_DATA_PAGE_NO 3
 
 namespace lizard {
+
+struct purge_vision_t;
+struct cycle_vision_t;
 
 class CRecover {
  public:
@@ -151,7 +156,7 @@ struct gcs_t {
   UTC utc;
 
   /** Commit number vision. */
-  CVision cvision;
+  MVCC mvcc;
 
   /** Commit number snapshot. */
   CSnapshot csnapshot;
@@ -180,7 +185,7 @@ struct gcs_t {
   commit_mark_t new_commit(trx_t *trx, mtr_t *mtr);
 
   /** Task a global commit system snapshot. */
-  void new_snapshot(const commit_snap_t &snap) { csnapshot.push(snap); }
+  commit_snap_t new_snapshot();
 };
 
 /** GLobal GCS system */
@@ -338,7 +343,6 @@ inline scn_t gcs_load_min_safe_scn() {
   return min_active_scn - 1;
 }
 
-#ifdef UNIV_DEBUG
 inline scn_t gcs_traverse_min_safe_scn() {
   /* Get the oldest transaction from serialisation list. */
   scn_t min_active_scn = gcs->scn.traverse_min_active_scn();
@@ -346,7 +350,6 @@ inline scn_t gcs_traverse_min_safe_scn() {
 
   return min_active_scn - 1;
 }
-#endif
 
 /** Erase trx in scn_list_scn, and update min_safe_scn
 @param[in]      trx      trx to be removed */
@@ -375,6 +378,8 @@ inline void gcs_clean_advance_erase(const commit_order_t &ommt) {
 
 inline void gcs_clean_init_purge() { gcs->cclean.init_purge(); }
 inline void gcs_clean_init_erase() { gcs->cclean.init_erase(); }
+
+inline commit_order_t gcs_clean_cycled_position() { return cycle_sys->last(); }
 
 inline scn_t gcs_clean_purged_scn() { return gcs->cclean.purged_scn(); }
 inline gcn_t gcs_clean_purged_gcn() { return gcs->cclean.purged_gcn(); }
@@ -421,6 +426,13 @@ inline void gcs_cache_insert(const trx_t *trx, bool serialised) {
 extern void gcs_vision_open(trx_t *trx);
 
 /**
+  Assign shadow vision for a single shard read.
+
+  @param[in]		the transaction to assign vision
+*/
+extern void gcs_shadow_view_open(trx_t *trx);
+
+/**
   Release the corresponding element.
 
   @param[in]		the element will be released
@@ -428,23 +440,32 @@ extern void gcs_vision_open(trx_t *trx);
 extern void gcs_vision_release(Vision *vision);
 
 /**
+  Release the shadow vision so the purge sys can advance
+
+  @param[in]		the element will be released
+*/
+extern void gcs_shadow_view_release(Shadow_view *vision);
+
+/**
   Get the earliest undestructed element.
 
   @param[out]		the earliest entry undestructed element
 */
-extern void gcs_clone_oldest_vision(
-    Vision *vision IF_DEBUG(, bool enable_traverse = false));
+extern void gcs_clone_oldest_vision(purge_vision_t *pvision);
+
+/**
+  Get the earliest undestructed element.
+
+  @param[out]		the earliest entry undestructed element
+*/
+extern void gcs_clone_oldest_vision(cycle_vision_t *cvision);
 
 /**
   Get total size of all active vision
 
   @retval       total size of all active vision
 */
-extern ulint gcs_vision_container_size();
-
-
-
-
+extern ulint gcs_mvcc_size();
 
 }  // namespace lizard
 

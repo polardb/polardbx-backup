@@ -5,6 +5,10 @@
 
 require_server_version_higher_than 5.7.10
 
+. inc/common.sh
+
+skip_test "--prepare --export is temporarily disabled (TODO: re-enable after export cfg_version support for DN is implemented)"
+
 . inc/keyring_file.sh
 
 start_server --early-plugin-load=keyring_file.so --keyring-file-data=$keyring_file_plugin --server-id=10

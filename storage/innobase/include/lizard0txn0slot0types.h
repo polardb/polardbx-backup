@@ -42,21 +42,21 @@ this program; if not, write to the Free Software Foundation, Inc.,
 struct xes_storage_t {
  private:
   /******************************************
-   *        TXN_UNDO_LOG_EXT_STORAGE (1bytes)
+   *        TXN_SLOT_EXT_STORAGE (1bytes)
    *****************************************/
 
   /* Storage Format     1 (Bits: [TAG | AC_PMMT | AC_CMMT.....]) */
 
-  /** Empty TXN_UNDO_LOG_EXT_STORAGE */
+  /** Empty TXN_SLOT_EXT_STORAGE */
   static constexpr ulint XES_ALLOCATED_NONE = 0x00;
-  /** bit_0: TXN have TXN_UNDO_LOG_XES_TAGS. */
+  /** bit_0: TXN have TXN_SLOT_XES_TAGS. */
   static constexpr ulint XES_ALLOCATED_TAGS = 0x01;
   /** bit_1: Prepare info of async commit transaction. */
   static constexpr ulint XES_ALLOCATED_AC_PREPARE = 0x02;
   /** bit_2: Commit info of async commit transaction. */
   static constexpr ulint XES_ALLOCATED_AC_COMMIT = 0x04;
 
-  /** Initial value of TXN_UNDO_LOG_EXT_STORAGE. */
+  /** Initial value of TXN_SLOT_EXT_STORAGE. */
   static constexpr ulint XES_ALLOCATED_V1 = XES_ALLOCATED_TAGS;
 
  public:
@@ -97,7 +97,7 @@ struct xes_tags_t {
   /** tags encode format. */
 
   /******************************************
-   *           TXN_UNDO_LOG_XES_TAGS(2bytes)
+   *           TXN_SLOT_XES_TAGS(2bytes)
    ******************************************/
   /** bit_0: Finish state of the transaction (true: ROLLBACK,
   false: other state). */
@@ -139,6 +139,42 @@ constexpr slot_ptr_t SLOT_PTR_NULL = std::numeric_limits<slot_ptr_t>::min();
 
 /** Transaction slot address: */
 class slot_addr_t {
+ protected:
+  /** Special simulate space id for slot address. */
+  static constexpr ulint SLOT_SPACE_NUM_FAKE = 0;
+  /** TXN can never asssign from TRX_SYS_SPACE. So SLOT_SPACE_ID_FAKE == 0 is
+  considered as sepcial slot address. */
+  static constexpr ulint SLOT_SPACE_ID_FAKE = 0;
+
+  /**------------------------------------------------------------------------*/
+  /** Special simulate page no for slot address. */
+  static constexpr ulint SLOT_PAGE_NO_FAKE = 0;
+
+  /**------------------------------------------------------------------------*/
+  /** SLOT OFFSET:: Temporary table record */
+  static constexpr ulint SLOT_OFFSET_TEMP_TAB_REC = (ulint)0xFFFF;
+
+  /** SLOT OFFSET:: Dynamic metadata table record */
+  static constexpr ulint SLOT_OFFSET_DYNAMIC_METADATA = (ulint)0xFFFF - 1;
+
+  /** SLOT OFFSET:: Log_ddl table record */
+  static constexpr ulint SLOT_OFFSET_LOG_DDL = (ulint)0xFFFF - 2;
+
+  /** SLOT OFFSET:: Index record */
+  static constexpr ulint SLOT_OFFSET_DICT_REC = (ulint)0xFFFF - 3;
+
+  /** SLOT OFFSET:: UBA offset for no_redo insert/update undo. */
+  static constexpr ulint SLOT_OFFSET_NO_REDO = (ulint)0xFFFF - 4;
+
+  /** SLOT OFFSET:: Index UBA that upgraded from old version. */
+  static constexpr ulint SLOT_OFFSET_INDEX_UPGRADE = (ulint)0xFFFF - 5;
+
+  /** Lowest offset for all special cases. */
+  static constexpr ulint SLOT_OFFSET_LIMIT = SLOT_OFFSET_INDEX_UPGRADE;
+
+  /** Please update limit value to minval from 0xFFFF. */
+  static_assert(SLOT_OFFSET_LIMIT + 5 == SLOT_OFFSET_TEMP_TAB_REC,
+                "Please update limit.");
   /**
     slot_ptr_t
     ----------
@@ -250,7 +286,6 @@ class slot_addr_t {
   bool is_no_redo() const;
 
   bool is_validate() const;
-
   /**
     Check the slot address if is actually points at the real disk storage.
   */
@@ -280,6 +315,30 @@ class slot_addr_t {
        << ",offset=" << offset << "]";
     return ss.str();
   }
+
+  /** Predefined slot address. */
+  static const slot_addr_t temporary() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_TEMP_TAB_REC};
+  }
+  static const slot_addr_t dynamic_metadata() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE,
+            SLOT_OFFSET_DYNAMIC_METADATA};
+  }
+  static const slot_addr_t log_ddl() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_LOG_DDL};
+  }
+  static const slot_addr_t dd_dict() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_DICT_REC};
+  }
+  static const slot_addr_t index_upgrade() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_INDEX_UPGRADE};
+  }
+
+  static const slot_addr_t no_redo() {
+    return {SLOT_SPACE_ID_FAKE, SLOT_PAGE_NO_FAKE, SLOT_OFFSET_NO_REDO};
+  }
+
+  static const slot_addr_t null() { return {0, 0, 0}; }
 };
 
 /** Compare function */

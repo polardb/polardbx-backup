@@ -13,6 +13,8 @@ SET @@global.innodb_lock_wait_timeout = 20;
 
 --source ../include/prepare_show_locks.inc
 
+SET GLOBAL innodb_purge_stop_now=ON;
+
 # Scenario for a deadlock which can be undetected if we move granted gap lock
 # in front of waiting insert intention lock.
 # Initially we have (1,"a"),(3,"c"),(4,"d")
@@ -152,3 +154,4 @@ SET @@global.innodb_lock_wait_timeout = 20;
 
 # Restore saved settings
 SET @@global.innodb_lock_wait_timeout = @innodb_lock_wait_timeout_saved ;
+SET GLOBAL innodb_purge_run_now=ON;

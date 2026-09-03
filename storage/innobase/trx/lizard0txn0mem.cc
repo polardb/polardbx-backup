@@ -74,8 +74,15 @@ txn_rw_t txn_rw_is_active(txn_rec_t *txn_rec, bool do_ref_count,
   buf_block_t *block = nullptr;
   bool active = false;
   trx_id_t rec_tid = txn_rec->trx_id;
+  bool my_thr = false;
 
   ut_ad(rec_tid > 0);
+
+  /** Target rec transaction is still myself. */
+  if (optional_trx && optional_trx->id != 0 && optional_trx->id == rec_tid) {
+    my_thr = true;
+    goto search;
+  }
 
   /** if record tid is less than min active id*/
   if (optional_trx && rec_tid < trx_load_min_active_tid(optional_trx)) {
@@ -99,9 +106,10 @@ txn_rw_t txn_rw_is_active(txn_rec_t *txn_rec, bool do_ref_count,
   ut_ad(txn_rec->is_active());
   ut_ad(block != nullptr || !do_ref_count);
 
+search:
   /** Maybe commit walk here. */
   trx_t *trx = trx_rw_is_active(txn_rec->trx_id, do_ref_count);
-  txn_rw = {trx, block, txn_rec->undo_ptr};
+  txn_rw = {trx, block, txn_rec->undo_ptr, my_thr};
 
   /** Find active trx. */
   if (!trx) {
@@ -111,6 +119,7 @@ txn_rw_t txn_rw_is_active(txn_rec_t *txn_rec, bool do_ref_count,
   } else {
     ut_ad(txn_rw.is_active());
     ut_ad(txn_rw.was_slot_fixed() || !do_ref_count);
+    ut_ad(!my_thr || trx == optional_trx);
   }
 
   return txn_rw;
@@ -147,6 +156,54 @@ txn_rw_t txn_rw_is_active(const txn_id_t &txn_id, bool do_ref_count) {
   return txn_rw_is_active(&txn_rec, do_ref_count, nullptr);
 }
 
+/** Get active transaction according to transaction id.
+ *
+ * @param[in]		txn identity
+ * @param[in]		increment ref count
+ *
+ * @retval	txn rw object.
+ * */
+txn_rw_t txn_rw_is_active(const trx_id_t rec_tid, bool do_ref_count,
+                          const trx_t *optional_trx) {
+  txn_rw_t txn_rw;
+  undo_ptr_t undo_ptr = UNDO_PTR_NULL;
+  ut_a(rec_tid > 0);
+
+  /** if record tid is less than min active id*/
+  if (optional_trx && rec_tid < trx_load_min_active_tid(optional_trx)) {
+    txn_rw.reset();
+    return txn_rw;
+  }
+
+  /** Rec tid come from btree record, so UBA must be allocated. */
+  trx_sys->latch_and_execute_with_active_trx(
+      rec_tid,
+      [&rec_tid, &undo_ptr](trx_t *in_trx) {
+        if (in_trx != nullptr) {
+          ut_ad(in_trx->id == rec_tid);
+          trx_mutex_enter(in_trx);
+          undo_ptr = in_trx->txn_desc.undo_ptr;
+          trx_mutex_exit(in_trx);
+        }
+      },
+      UT_LOCATION_HERE);
+
+  /** Not found trx in trx_sys. */
+  if (undo_ptr == UNDO_PTR_NULL) {
+    txn_rw.reset();
+    return txn_rw;
+  }
+
+  /** Txn committed in memory,but still in trx_sys. */
+  if (!undo_addr_t::decode_active(undo_ptr)) {
+    txn_rw.reset();
+    return txn_rw;
+  } else {
+    txn_rec_t txn_rec = {rec_tid, SCN_NULL, undo_ptr, GCN_NULL};
+    return txn_rw_is_active(&txn_rec, do_ref_count, optional_trx);
+  }
+}
+
 /**
  * Judge transaction have committed through txn slot.
  *
@@ -156,11 +213,23 @@ txn_rw_t txn_rw_is_active(const txn_id_t &txn_id, bool do_ref_count) {
  * @retval	false	Active
  * */
 bool txn_rw_is_committed_in_memory(const txn_rw_t &txn_rw) {
+  trx_t *trx = nullptr;
   ut_ad(txn_rw.is_active());
   ut_ad(txn_rw.was_slot_fixed());
 
+  trx = txn_rw.trx;
   txn_rec_t txn_rec = {txn_rw.trx->id, SCN_NULL, txn_rw.undo_ptr, GCN_NULL};
   ut_ad(txn_rec.is_active());
+
+  if (txn_rw.is_my_thr()) {
+    // unnecessary mutex here.
+    // trx_mutex_enter(trx);
+    bool active = undo_addr_t::decode_active(trx->txn_desc.undo_ptr);
+    // trx_mutex_exit(trx);
+    /** Judge again myself, must be active. */
+    ut_ad(active);
+    return !active;
+  }
 
   return !txn_rec_is_active(&txn_rec, txn_rw.block, false).first;
 }

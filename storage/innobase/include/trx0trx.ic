@@ -260,14 +260,14 @@ static const lizard::Vision *trx_get_vision(const trx_t *trx) {
 // @param trx              Get the active view for this transaction, if one exists
 // @return the transaction's read view or NULL if one not assigned. */
 // static inline ReadView *trx_get_read_view(trx_t *trx) {
-//   return (!MVCC::is_view_active(trx->read_view) ? nullptr : trx->read_view);
+//   return (!XVCC::is_view_active(trx->read_view) ? nullptr : trx->read_view);
 // }
 // 
 // /**
 // @param trx              Get the active view for this transaction, if one exists
 // @return the transaction's read view or NULL if one not assigned. */
 // static inline const ReadView *trx_get_read_view(const trx_t *trx) {
-//   return (!MVCC::is_view_active(trx->read_view) ? nullptr : trx->read_view);
+//   return (!XVCC::is_view_active(trx->read_view) ? nullptr : trx->read_view);
 // }
 
 /**

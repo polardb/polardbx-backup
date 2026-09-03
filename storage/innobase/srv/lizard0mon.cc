@@ -84,12 +84,14 @@ static void export_lizard_status(void) {
 
   generic_vars.scan_cleanout_txn_clean = generic_stats.scan_cleanout_txn_clean;
   generic_vars.scan_cleanout_gpp_clean = generic_stats.scan_cleanout_gpp_clean;
-  generic_vars.ddl_cleanout_clean = generic_stats.ddl_cleanout_clean;
+  generic_vars.pread_cleanout_clean = generic_stats.pread_cleanout_clean;
   generic_vars.commit_cleanout_clean = generic_stats.commit_cleanout_clean;
 
   generic_vars.current_gcn = gcs_load_gcn();
 
   generic_vars.purged_gcn = gcs_clean_purged_gcn();
+
+  generic_vars.retention_gcn = Undo_manager::instance().get_retention_gcn();
 
   generic_vars.txn_undo_log_recycle = generic_stats.txn_undo_log_recycle;
 
@@ -131,6 +133,32 @@ static void export_lizard_status(void) {
   generic_vars.query_wait_count = generic_stats.query_wait_count;
   generic_vars.query_wait_time = generic_stats.query_wait_time;
   generic_vars.query_wait_timeout = generic_stats.query_wait_timeout;
+
+  generic_vars.polarx_btree_search_mode_hit =
+      generic_stats.polarx_btree_search_mode_hit;
+  generic_vars.polarx_btree_search_mode_miss =
+      generic_stats.polarx_btree_search_mode_miss;
+
+  generic_vars.rowid_intersection_gpp_hit =
+      generic_stats.rowid_intersection_gpp_hit;
+  generic_vars.rowid_intersection_gpp_miss =
+      generic_stats.rowid_intersection_gpp_miss;
+
+  generic_vars.rowid_union_gpp_hit = generic_stats.rowid_union_gpp_hit;
+  generic_vars.rowid_union_gpp_miss = generic_stats.rowid_union_gpp_miss;
+
+  generic_vars.index_merge_gpp_hit = generic_stats.index_merge_gpp_hit;
+  generic_vars.index_merge_gpp_miss = generic_stats.index_merge_gpp_miss;
+
+  generic_vars.multi_range_read_gpp_hit = generic_stats.multi_range_read_gpp_hit;
+  generic_vars.multi_range_read_gpp_miss = generic_stats.multi_range_read_gpp_miss;
+
+  generic_vars.n_purge_threads = current_n_purge_threads;
+
+  generic_vars.polarx_btree_search_mode_hit =
+      generic_stats.polarx_btree_search_mode_hit;
+  generic_vars.polarx_btree_search_mode_miss =
+      generic_stats.polarx_btree_search_mode_miss;
 }
 
 static SHOW_VAR lizard_status_variables[] = {
@@ -190,19 +218,19 @@ static SHOW_VAR lizard_status_variables[] = {
     {"scan_cleanout_gpp_clean", (char *)&generic_vars.scan_cleanout_gpp_clean,
      SHOW_LONG, SHOW_SCOPE_GLOBAL},
 
-    {"ddl_cleanout_clean", (char *)&generic_vars.ddl_cleanout_clean, SHOW_LONG,
-     SHOW_SCOPE_GLOBAL},
+    {"pread_cleanout_clean", (char *)&generic_vars.pread_cleanout_clean,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
 
     {"commit_cleanout_clean", (char *)&generic_vars.commit_cleanout_clean,
      SHOW_LONG, SHOW_SCOPE_GLOBAL},
-
-    {"undo_retention_stats", Undo_retention::status, SHOW_CHAR,
-     SHOW_SCOPE_GLOBAL},
 
     {"current_gcn", (char *)&generic_vars.current_gcn, SHOW_LONG,
      SHOW_SCOPE_GLOBAL},
 
     {"purged_gcn", (char *)&generic_vars.purged_gcn, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"retention_gcn", (char *)&generic_vars.retention_gcn, SHOW_LONG,
      SHOW_SCOPE_GLOBAL},
 
     {"txn_undo_log_recycle", (char *)&generic_vars.txn_undo_log_recycle,
@@ -268,6 +296,51 @@ static SHOW_VAR lizard_status_variables[] = {
      SHOW_SCOPE_GLOBAL},
 
     {"query_wait_timeout", (char *)&generic_vars.query_wait_timeout, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"polarx_btree_search_mode_hit",
+     (char *)&generic_vars.polarx_btree_search_mode_hit, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"polarx_btree_search_mode_miss",
+     (char *)&generic_vars.polarx_btree_search_mode_miss, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"n_purge_threads", (char *)&generic_vars.n_purge_threads, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"rowid_intersection_gpp_hit",
+     (char *)&generic_vars.rowid_intersection_gpp_hit, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+    {"rowid_intersection_gpp_miss",
+     (char *)&generic_vars.rowid_intersection_gpp_miss, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"rowid_union_gpp_hit", (char *)&generic_vars.rowid_union_gpp_hit,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+    {"rowid_union_gpp_miss", (char *)&generic_vars.rowid_union_gpp_miss,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+
+    {"index_merge_gpp_hit", (char *)&generic_vars.index_merge_gpp_hit,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+    {"index_merge_gpp_miss", (char *)&generic_vars.index_merge_gpp_miss,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+
+    {"multi_range_read_gpp_hit", (char *)&generic_vars.multi_range_read_gpp_hit,
+     SHOW_LONG, SHOW_SCOPE_GLOBAL},
+    {"multi_range_read_gpp_miss",
+     (char *)&generic_vars.multi_range_read_gpp_miss, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"n_purge_threads", (char *)&generic_vars.n_purge_threads, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"polarx_btree_search_mode_hit",
+     (char *)&generic_vars.polarx_btree_search_mode_hit, SHOW_LONG,
+     SHOW_SCOPE_GLOBAL},
+
+    {"polarx_btree_search_mode_miss",
+     (char *)&generic_vars.polarx_btree_search_mode_miss, SHOW_LONG,
      SHOW_SCOPE_GLOBAL},
 
     {NullS, NullS, SHOW_LONG, SHOW_SCOPE_GLOBAL}};

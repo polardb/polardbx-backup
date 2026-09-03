@@ -884,7 +884,6 @@ Recycle_result recycle_truncate_table(THD *thd, const char *path,
                                       bool update_create_info,
                                       bool is_temp_table,
                                       dd::Table *table_def) {
-  int error = 0;
   std::set<handlerton *> dummy_ddl_htons;
   Foreign_key_parents_invalidator fk_invalidator;
   Recycle_result res;
@@ -948,16 +947,11 @@ Recycle_result recycle_truncate_table(THD *thd, const char *path,
     Sql_command_backup backup(thd, SQLCOM_CREATE_TABLE);
 
     /* 3. create new table */
-    if ((error =
-             ha_create_table(thd, path, table_list->db, table_list->table_name,
-                             create_info, update_create_info, is_temp_table,
-                             table_def, true, &original_create_info)))
+    if (ha_create_table(thd, path, table_list->db, table_list->table_name,
+                        create_info, update_create_info, is_temp_table,
+                        table_def, true, &original_create_info))
       res = Recycle_result::ERROR;
-  } else {
-    goto end;
   }
-
-end:
   DBUG_RETURN(res);
 }
 

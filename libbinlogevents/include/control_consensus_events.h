@@ -86,12 +86,12 @@ public:
       index(index_arg), length(length_arg),
       reserve(0)
   {}
-protected:
   static const int ENCODED_FLAG_LENGTH = 4;
   static const int ENCODED_TERM_LENGTH = 8;
   static const int ENCODED_INDEX_LENGTH = 8;
   static const int ENCODED_LENGTH_LENGTH = 8;
   static const int ENCODED_RESERVE_LENGTH = 8;
+protected:
 
   unsigned int flag;                          /** preserved */
   unsigned long long int term;                /** term when entry was received by leader */

@@ -68,32 +68,40 @@ constexpr size_t BINLOG_KEY_MAGIC_SIZE = sizeof("MYSQL-BINARY-LOG");
 
 static MEM_ROOT argv_alloc{PSI_NOT_INSTRUMENTED, 512};
 
-/* adjust mysql_mandatory_plugins to load keyring proxy only */
-static bool set_keyring_proxy_plugin() {
+/*
+  XB inherits many MANDATORY plugins from mysqld (binlog, password, etc.)
+  that cannot run in XB's stripped-down environment. This function rewrites
+  mysql_mandatory_plugins[] to keep only what XB actually needs:
+    - daemon_keyring_proxy_plugin : proxies keyring for InnoDB page decryption
+                                    (only when keyring is requested)
+    - enc_checksum                : encrypted-page checksum verification
+                                    (always kept if compiled in)
+*/
+static bool has_keyring_in_plugin_load_list() {
   I_List_iterator<i_string> iter(*opt_plugin_load_list_ptr);
   i_string *item;
   while (nullptr != (item = iter++)) {
-    const size_t prefix_len = strlen("keyring_");
-    const char *plugin_name = item->ptr;
-    if (strlen(plugin_name) > prefix_len &&
-        strncmp(plugin_name, "keyring_", prefix_len) == 0) {
-      /* initialize only daemon_keyring_proxy_plugin */
-      set_srv_keyring_implementation_as_default();
-      for (st_mysql_plugin **plugin = mysql_mandatory_plugins; *plugin;
-           plugin++) {
-        if (strcmp((*plugin)->name, "daemon_keyring_proxy_plugin") == 0) {
-          mysql_mandatory_plugins[0] = *plugin;
-          mysql_mandatory_plugins[1] = 0;
-          return true;
-        }
-      }
-    }
+    if (strncmp(item->ptr, "keyring_", strlen("keyring_")) == 0) return true;
+  }
+  return false;
+}
+
+static void filter_mandatory_plugins() {
+  bool need_keyring = has_keyring_in_plugin_load_list();
+  if (need_keyring) {
+    set_srv_keyring_implementation_as_default();
   }
 
-  if (strcmp(mysql_mandatory_plugins[0]->name, "daemon_keyring_proxy_plugin") !=
-      0)
-    mysql_mandatory_plugins[0] = 0;
-  return false;
+  /* Walk original array, keep only the plugins XB needs */
+  size_t out = 0;
+  for (st_mysql_plugin **p = mysql_mandatory_plugins; *p; ++p) {
+    const char *name = (*p)->name;
+    if (strcmp(name, "enc_checksum") == 0 ||
+        (need_keyring && strcmp(name, "daemon_keyring_proxy_plugin") == 0)) {
+      mysql_mandatory_plugins[out++] = *p;
+    }
+  }
+  mysql_mandatory_plugins[out] = nullptr;
 }
 
 /** Load plugins and keep argc and argv untouched */
@@ -105,7 +113,7 @@ static void init_plugins(int argc, char **argv) {
   memcpy(t_argv, argv, sizeof(char *) * t_argc);
 
   mysql_optional_plugins[0] = 0;
-  set_keyring_proxy_plugin();
+  filter_mandatory_plugins();
 
   plugin_register_early_plugins(&t_argc, t_argv, 0);
   plugin_register_builtin_and_init_core_se(&t_argc, t_argv);

@@ -1111,6 +1111,8 @@ class ha_innopart : public ha_innobase,
 
   int rnd_pos(uchar *record, uchar *pos) override;
 
+  int guess_pos(uchar *buf, uchar *pos, komodo::guess_mode_t gmode) override;
+
   int records(ha_rows *num_rows) override;
 
   int records_from_index(ha_rows *num_rows, uint) override {

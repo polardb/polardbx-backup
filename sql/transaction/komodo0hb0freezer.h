@@ -37,6 +37,8 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include <ctime> // std::time_t...
 #include <mutex>
 
+#include "sql/ut/komodo0lazy0exec.h"
+
 class THD;
 class LEX;
 
@@ -48,42 +50,10 @@ extern bool no_heartbeat_freeze;
 
 extern uint64_t opt_no_heartbeat_freeze_timeout;
 
-class Simple_timer {
- public:
-  Simple_timer() : m_ts(0) {}
-
-  void update() { m_ts = std::time(0); }
-
-  uint64_t since_last_update() const {
-    std::time_t now = std::time(0);
-    return now - m_ts;
-  }
-
- private:
-  std::time_t m_ts;
-};
-
-class Lazy_printer {
- public:
-  Lazy_printer(const uint32_t interval_secs)
-      : m_internal_secs(interval_secs), m_timer(), m_first(true) {}
-
-  bool print(const char *msg);
-  void reset();
-
- private:
-  /** log printing interval */
-  const uint32_t m_internal_secs;
-
-  /** Timer */
-  Simple_timer m_timer;
-
-  /** First time to print, no take interval into consideration. */
-  bool m_first;
-};
-
 class Heartbeat_freezer {
  public:
+  static constexpr uint64_t PRINTER_INTERVAL_SECONDS = 180;
+
   Heartbeat_freezer() : m_is_freeze(false) {}
 
   bool is_freeze() { return m_is_freeze; }

@@ -3,6 +3,8 @@
 connect (read_con,localhost,root,,);
 connection default;
 
+set opt_index_format_hippo_enabled=off;
+
 DELIMITER |;
 CREATE PROCEDURE populate_t1()
 BEGIN
